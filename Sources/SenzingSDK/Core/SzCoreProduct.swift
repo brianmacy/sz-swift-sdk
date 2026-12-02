@@ -14,13 +14,13 @@ public final class SzCoreProduct: SzProduct {
 
     public func getLicense() throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            try Native.take(NativeV5.productGetLicense())
+            try Native.take(SzProduct_getLicense())
         }
     }
 
     public func getVersion() throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            try Native.take(NativeV5.productGetVersion())
+            try Native.take(SzProduct_getVersion())
         }
     }
 }

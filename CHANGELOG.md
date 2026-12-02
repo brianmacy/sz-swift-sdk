@@ -10,10 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Requires Senzing v5.** The SDK binds the v5 session-handle C API
   (`libSzEnvironment.h`, `libSzSession.h`, `libSzEngine.h`,
-  `libSzConfigManager.h`, the `_V5` config, diagnostic and product functions)
-  instead of the v4 per-subsystem API (`libSz.h`, `libSzConfigMgr.h`, the v4
-  `SzConfig_*`, `SzDiagnostic_*`, `SzProduct_*`). The transitional `_V5`
-  names appear only in `Internal/Native.swift` (`NativeV5`).
+  `libSzConfigManager.h`, and the v5 forms of `SzConfig_*`, `SzDiagnostic_*`,
+  `SzProduct_*`) instead of the deleted v4 API (`libSz.h`, `libSzConfigMgr.h`,
+  the per-subsystem init/destroy functions).
 - **One session per environment.** `SzCoreEnvironment` keeps its initializer,
   builder and accessors. The first `get...` accessor initializes the process
   runtime (`SzEnvironment_init`); the first engine, config-manager or
@@ -30,11 +29,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The runtime groups are fixed for the life of the process: an environment
   with other runtime groups than the first one fails with SENZ9814.
 - **Errors.** Every native error is read from the one thread-local v5 last
-  exception (`SzEnvironment_getLastException`). The error table is
-  regenerated from the v5 `szerrors.json` (settings-tier codes 9810-9817,
-  9836 map to `configuration`; 1023 to `badInput`). The session codes (9818
-  closed, 9819 cap, 9820 close in call, 9824/9833 faulted, 9825 repository ID
-  mismatch) map to `general`, as `szerrors.json` assigns them.
+  exception (`SzEnvironment_getLastException`). Its kind comes from the
+  runtime's category API (`libSzError.h`): `SzError_getCategory(code)` names
+  the category, which maps to the `SzErrorKind` of the same name; an unknown
+  name walks the `SzError_getCategories()` parents to the nearest known kind.
+  The generated `SzErrorCodes.swift` table and its `szerrors.json` input are
+  gone; `tools/generate-sdk-tables.swift` now generates only the flags.
+- **Session error kinds:** `sessionClosed` (9818) and `closeInCall` (9820)
+  under `general`; `sessionCapReached` (9819), `destroyIncomplete` (9832) and
+  `closeTimedOut` (9833) under `retryable`; `sessionFaulted` (9824) under
+  `unrecoverable`, with matching `catch SzError.<kind>` patterns.
 - **`SzDiagnostic.purgeRepository(expectedRepositoryID:)`** replaces
   `purgeRepository()`: pass the `repositoryId` from `getRepositoryInfo()`;
   another ID is refused (SENZ9825) before anything is deleted.

@@ -1,10 +1,12 @@
 // generate-sdk-tables.swift
 //
-// Generates the Swift error-code table and flag constants from the
-// language-neutral JSON files shipped with every Senzing runtime:
+// Generates the Swift flag constants from the language-neutral JSON file
+// shipped with every Senzing runtime:
 //
-//   <runtime>/er/sdk/szerrors.json -> Sources/SenzingSDK/Generated/SzErrorCodes.swift
 //   <runtime>/er/sdk/szflags.json  -> Sources/SenzingSDK/Generated/SzFlags+Constants.swift
+//
+// Error kinds need no table: the SDK asks the runtime for each error code's
+// category (`SzError_getCategory`, libSzError.h).
 //
 // Usage (from the repository root):
 //
@@ -15,13 +17,6 @@
 // runtime and fails if they drift.
 
 import Foundation
-
-struct ErrorEntry: Decodable {
-    let code: String
-    let `class`: String
-    let name: String
-    let comment: String
-}
 
 struct FlagEntry: Decodable {
     let symbol: String
@@ -48,25 +43,6 @@ enum FlagDefinition: Decodable {
         }
     }
 }
-
-/// Maps the szerrors.json class names to `SzErrorKind` case names.
-let kindForClass: [String: String] = [
-    "SzError": "general",
-    "SzBadInputError": "badInput",
-    "SzNotFoundError": "notFound",
-    "SzUnknownDataSourceError": "unknownDataSource",
-    "SzConfigurationError": "configuration",
-    "SzReplaceConflictError": "replaceConflict",
-    "SzRetryableError": "retryable",
-    "SzDatabaseConnectionLostError": "databaseConnectionLost",
-    "SzDatabaseTransientError": "databaseTransient",
-    "SzRetryTimeoutExceededError": "retryTimeoutExceeded",
-    "SzUnrecoverableError": "unrecoverable",
-    "SzDatabaseError": "database",
-    "SzLicenseError": "license",
-    "SzNotInitializedError": "notInitialized",
-    "SzUnhandledError": "unhandled",
-]
 
 /// `SzEntityIncludeEntityName` -> `entityIncludeEntityName`.
 func swiftName(_ altSymbol: String) -> String {
@@ -106,45 +82,6 @@ let header = """
     //   swift tools/generate-sdk-tables.swift
 
     """
-
-func generateErrors(from url: URL) throws -> String {
-    let entries = try JSONDecoder().decode([String: ErrorEntry].self, from: Data(contentsOf: url))
-    var rows: [(Int64, String, String)] = []
-    for (key, entry) in entries {
-        guard let code = Int64(key) else {
-            throw CocoaError(.coderInvalidValue, userInfo: [NSDebugDescriptionErrorKey: "bad code \(key)"])
-        }
-        guard let kind = kindForClass[entry.class] else {
-            throw CocoaError(
-                .coderInvalidValue,
-                userInfo: [NSDebugDescriptionErrorKey: "unknown error class \(entry.class) for \(key)"]
-            )
-        }
-        if kind != "general" {
-            rows.append((code, kind, entry.name))
-        }
-    }
-    rows.sort { $0.0 < $1.0 }
-    var out = header
-    out += """
-
-        extension SzErrorKind {
-            /// The `szerrors.json` assignment of native error codes to error kinds.
-            ///
-            /// Codes absent from this table map to ``SzErrorKind/general``.
-            static let kindsByErrorCode: [Int64: SzErrorKind] = [
-
-        """
-    for (code, kind, name) in rows {
-        out += "        \(code): .\(kind),  // \(name)\n"
-    }
-    out += """
-            ]
-        }
-
-        """
-    return out
-}
 
 func generateFlags(from url: URL) throws -> String {
     let entries = try JSONDecoder().decode([FlagEntry].self, from: Data(contentsOf: url))
@@ -233,11 +170,9 @@ let outputURL = URL(fileURLWithPath: outputDirectory)
 
 do {
     try FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
-    let errors = try generateErrors(from: sdkDirectory.appendingPathComponent("szerrors.json"))
-    try errors.write(to: outputURL.appendingPathComponent("SzErrorCodes.swift"), atomically: true, encoding: .utf8)
     let flags = try generateFlags(from: sdkDirectory.appendingPathComponent("szflags.json"))
     try flags.write(to: outputURL.appendingPathComponent("SzFlags+Constants.swift"), atomically: true, encoding: .utf8)
-    print("Generated SzErrorCodes.swift and SzFlags+Constants.swift from \(sdkDirectory.path)")
+    print("Generated SzFlags+Constants.swift from \(sdkDirectory.path)")
 } catch {
     FileHandle.standardError.write(Data("error: \(error)\n".utf8))
     exit(1)

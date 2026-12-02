@@ -40,6 +40,32 @@ struct InternalTests {
         #expect(ConfigComment.make(from: "not json").isEmpty)
     }
 
+    @Test("test_every runtime error category is a known SzErrorKind with the same parent")
+    func test_runtimeCategories() {
+        let parents = ErrorCategories.parents
+        #expect(parents["SzError"] != nil, "the runtime lists the root category")
+        for (name, parent) in parents {
+            let kind = SzErrorKind(rawValue: name)
+            #expect(kind != nil, "unknown category \(name)")
+            #expect(kind?.parent?.rawValue == parent, "parent of \(name)")
+            #expect(ErrorCategories.kind(forCategory: name, parents: parents) == kind)
+        }
+    }
+
+    @Test("test_an unknown category maps to its nearest known ancestor")
+    func test_categoryWalk() {
+        let parents: [String: String?] = [
+            "SzError": nil, "SzRetryableError": "SzError", "SzFutureError": "SzFutureParentError",
+            "SzFutureParentError": "SzRetryableError", "SzLoopAError": "SzLoopBError", "SzLoopBError": "SzLoopAError",
+        ]
+        #expect(ErrorCategories.kind(forCategory: "SzFutureError", parents: parents) == .retryable)
+        #expect(ErrorCategories.kind(forCategory: "SzOrphanError", parents: parents) == .general)
+        #expect(ErrorCategories.kind(forCategory: "SzLoopAError", parents: parents) == .general)
+        #expect(ErrorCategories.parse("not json").isEmpty)
+        #expect(
+            ErrorCategories.parse(#"{"categories":[{"name":"A","parent":null},{"parent":"A"}]}"#) == ["A": nil])
+    }
+
     @Test("test_settings split into the runtime and session tiers")
     func test_settingsTiers() {
         let settings = """

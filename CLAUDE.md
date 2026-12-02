@@ -19,13 +19,13 @@ Senzing features, or private build information.
 | `Sources/SenzingSDK/*.swift` | Public protocols (`SzEnvironment`, `SzEngine`, ...), `SzError`, `SzFlags`, defaults, typed and async APIs. |
 | `Sources/SenzingSDK/Core` | `SzCore*` classes over the C API. |
 | `Sources/SenzingSDK/Internal` | Native call helpers, locks, JSON helpers. |
-| `Sources/SenzingSDK/Generated` | Flag constants and error table from `szflags.json` / `szerrors.json`. Do not edit. |
+| `Sources/SenzingSDK/Generated` | Flag constants from `szflags.json`, and `SzAsyncEngine`'s mirror. Do not edit. |
 | `Sources/SenzingSDK/Models` | `Codable` response models. |
 | `Sources/SenzingSDK/SenzingSDK.docc` | DocC catalog. |
 | `Tests/SenzingTestSupport` | Repository provisioning, truth-set data (shared with examples). |
 | `Tests/SenzingSDKTests` | Swift Testing suites. |
 | `Examples/` | `example_*` executables. |
-| `tools/generate-sdk-tables.swift` | Code generator: flags and error table. |
+| `tools/generate-sdk-tables.swift` | Code generator: flag constants and usage groups. |
 | `tools/generate-async-engine.swift` | Code generator: `SzAsyncEngine`'s async mirror of `SzEngine`. Rerun after any `SzEngine` change. |
 
 ## Commands
@@ -51,8 +51,10 @@ Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-p
 - **Ground every C call in the installed headers** (`<runtime>/er/sdk/c/*.h`,
   `szhelpers/SzLang_helpers.h`), never memory. The v5 session API: free every
   `SzStringResult` response with `SzHelper_free` (`Native.take`). Export
-  handles are released with `SzEngine_closeExportReport`. The transitional
-  `_V5` names live only in `NativeV5` (`Internal/Native.swift`).
+  handles are released with `SzEngine_closeExportReport`.
+- **Error kinds come from the runtime** (`libSzError.h`, `ErrorCategories`):
+  category name -> `SzErrorKind` by name, walking parents for an unknown
+  name. Never add a code table or a copy of `szerrors.json`.
 - **Read native errors on the calling thread**, immediately after the call:
   the one v5 last exception (`SzEnvironment_getLastException`) is per thread.
 - **Settings**: `SettingsTiers` splits the one settings document into the

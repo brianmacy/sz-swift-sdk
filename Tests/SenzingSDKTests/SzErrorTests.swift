@@ -28,7 +28,7 @@ struct SzErrorTests {
         }
     }
 
-    @Test("test_error codes map to kinds per szerrors.json")
+    @Test("test_error codes map to kinds through the runtime's categories")
     func test_errorCodeMapping() {
         // Codes and classes observed from the real engine (see SzEngineReadTests).
         #expect(SzErrorKind.forErrorCode(33) == .notFound)
@@ -37,20 +37,26 @@ struct SzErrorTests {
         #expect(SzErrorKind.forErrorCode(2207) == .unknownDataSource)
         #expect(SzErrorKind.forErrorCode(7245) == .replaceConflict)
         #expect(SzErrorKind.forErrorCode(7221) == .configuration)
+        #expect(SzErrorKind.forErrorCode(9814) == .configuration)
+        #expect(SzErrorKind.forErrorCode(9818) == .sessionClosed)
+        #expect(SzErrorKind.forErrorCode(9819) == .sessionCapReached)
+        #expect(SzErrorKind.forErrorCode(9820) == .closeInCall)
+        #expect(SzErrorKind.forErrorCode(9824) == .sessionFaulted)
+        #expect(SzErrorKind.forErrorCode(9832) == .destroyIncomplete)
+        #expect(SzErrorKind.forErrorCode(9833) == .closeTimedOut)
         #expect(SzErrorKind.forErrorCode(-1) == .general)
         #expect(SzErrorKind.forErrorCode(999_999) == .general)
     }
 
-    @Test("test_generated table matches the installed szerrors.json")
-    func test_tableMatchesInstalledJSON() throws {
-        let url = SenzingRuntime.current.erDirectory.appendingPathComponent("sdk/szerrors.json")
-        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: String]]
-        let entries = try #require(object)
-        #expect(!entries.isEmpty)
-        for (code, entry) in entries {
-            let kind = SzErrorKind.forErrorCode(try #require(Int64(code)))
-            #expect(kind.rawValue == entry["class"], "code \(code)")
-        }
+    @Test("test_session kinds sit where the runtime's categories put them")
+    func test_sessionHierarchy() {
+        #expect(SzErrorKind.sessionClosed.parent == .general)
+        #expect(SzErrorKind.closeInCall.parent == .general)
+        #expect(SzErrorKind.sessionCapReached.isKind(of: .retryable))
+        #expect(SzErrorKind.destroyIncomplete.isKind(of: .retryable))
+        #expect(SzErrorKind.closeTimedOut.isKind(of: .retryable))
+        #expect(SzErrorKind.sessionFaulted.isKind(of: .unrecoverable))
+        #expect(SzError(errorCode: 9833, message: "close again").isRetryable)
     }
 
     @Test("test_SzError properties, description and patterns")
@@ -106,7 +112,9 @@ struct SzErrorTests {
             SzError.configuration, SzError.replaceConflict, SzError.retryable,
             SzError.databaseConnectionLost, SzError.databaseTransient, SzError.retryTimeoutExceeded,
             SzError.unrecoverable, SzError.database, SzError.license, SzError.notInitialized,
-            SzError.unhandled, SzError.environmentDestroyed, SzError.json,
+            SzError.unhandled, SzError.sessionClosed, SzError.sessionCapReached, SzError.closeInCall,
+            SzError.sessionFaulted, SzError.destroyIncomplete, SzError.closeTimedOut, SzError.environmentDestroyed,
+            SzError.json,
         ]
         #expect(Set(patterns) == Set(SzErrorKind.allCases))
     }

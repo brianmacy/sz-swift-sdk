@@ -173,7 +173,7 @@ SQLite repository that way.
 | `SzAsyncEngine` | Every engine method as `async`, on a fixed pool of worker threads. |
 | `SzLogging` | Native log callbacks, default output, format and level (`environment.getLogging()`). |
 | `SzFlags` | An `OptionSet` of every flag in `szflags.json`; each method defaults to its `...DefaultFlags` (for getting started: production code should pass the flags it needs). |
-| `SzError`, `SzErrorKind` | Typed errors in the C# exception hierarchy, generated from `szerrors.json`. |
+| `SzError`, `SzErrorKind` | Typed errors in the C# exception hierarchy; each code's kind comes from the runtime's error categories (`libSzError.h`). |
 
 Names follow the C# SDK in Swift form: `AddRecord` → `addRecord`,
 `SzEntityDefaultFlags` → `.entityDefaultFlags`, `SzNotFoundException` →
@@ -261,8 +261,8 @@ own SQLite repository from the schema shipped with the runtime (with the
 `sqlite3` tool) and deletes it afterwards. Engine suites run serially because
 the native engine is one per process. See [TEST_STANDARDS.md](TEST_STANDARDS.md).
 
-`SzFlags` constants and the error-code table are generated from the runtime's
-`szflags.json` and `szerrors.json`:
+`SzFlags` constants are generated from the runtime's `szflags.json` (error
+kinds need no table: the runtime names each code's category):
 
 ```bash
 swift tools/generate-sdk-tables.swift

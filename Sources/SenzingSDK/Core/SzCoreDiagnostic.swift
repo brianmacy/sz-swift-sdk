@@ -18,25 +18,25 @@ public final class SzCoreDiagnostic: SzDiagnostic {
 
     public func getRepositoryInfo() throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            try Native.take(NativeV5.diagnosticGetRepositoryInfo(session))
+            try Native.take(SzDiagnostic_getRepositoryInfo(session))
         }
     }
 
     public func checkRepositoryPerformance(secondsToRun: Int) throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            try Native.take(NativeV5.diagnosticCheckRepositoryPerformance(session, Int64(secondsToRun)))
+            try Native.take(SzDiagnostic_checkRepositoryPerformance(session, Int64(secondsToRun)))
         }
     }
 
     public func purgeRepository(expectedRepositoryID: String) throws(SzError) {
         try state.execute { () throws(SzError) in
-            try Native.check(NativeV5.diagnosticPurgeRepository(session, expectedRepositoryID))
+            try Native.check(SzDiagnostic_purgeRepository(session, expectedRepositoryID))
         }
     }
 
     public func getFeature(featureID: Int64) throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            try Native.take(NativeV5.diagnosticGetFeature(session, featureID))
+            try Native.take(SzDiagnostic_getFeature(session, featureID))
         }
     }
 }

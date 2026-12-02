@@ -26,20 +26,20 @@ public final class SzCoreConfig: SzConfig {
 
     public func getDataSourceRegistry() throws(SzError) -> String {
         try withHandle { (handle) throws(SzError) -> String in
-            try Native.take(NativeV5.configGetDataSourceRegistry(handle))
+            try Native.take(SzConfig_getDataSourceRegistry(handle))
         }
     }
 
     @discardableResult
     public func registerDataSource(_ dataSourceCode: String) throws(SzError) -> String {
         try withHandle(saving: true) { (handle) throws(SzError) -> String in
-            try Native.take(NativeV5.configRegisterDataSource(handle, dataSourceCode))
+            try Native.take(SzConfig_registerDataSource(handle, dataSourceCode))
         }
     }
 
     public func unregisterDataSource(_ dataSourceCode: String) throws(SzError) {
         try withHandle(saving: true) { (handle) throws(SzError) in
-            try Native.check(NativeV5.configUnregisterDataSource(handle, dataSourceCode))
+            try Native.check(SzConfig_unregisterDataSource(handle, dataSourceCode))
         }
     }
 
@@ -52,7 +52,7 @@ public final class SzCoreConfig: SzConfig {
         try state.execute { () throws(SzError) -> T in
             try definition.withLock { (current) throws(SzError) -> T in
                 let handle = try NativeConfig.load(current)
-                defer { NativeV5.configClose(handle) }
+                defer { SzConfig_close(handle) }
                 let value = try body(handle)
                 if saving {
                     current = try NativeConfig.export(handle)
@@ -69,25 +69,25 @@ public final class SzCoreConfig: SzConfig {
 enum NativeConfig {
     /// Loads a configuration definition into a new native handle.
     static func load(_ definition: String) throws(SzError) -> UInt64 {
-        try Native.value(NativeV5.configLoad(definition))
+        try Native.value(SzConfig_load(definition))
     }
 
     /// Exports the definition held by a native handle.
     static func export(_ handle: UInt64) throws(SzError) -> String {
-        try Native.take(NativeV5.configExport(handle))
+        try Native.take(SzConfig_export(handle))
     }
 
     /// Normalizes a definition: load it, export it, close the handle.
     static func roundTrip(_ definition: String) throws(SzError) -> String {
         let handle = try load(definition)
-        defer { NativeV5.configClose(handle) }
+        defer { SzConfig_close(handle) }
         return try export(handle)
     }
 
     /// Creates the default template definition.
     static func template() throws(SzError) -> String {
-        let handle = try Native.value(NativeV5.configCreate())
-        defer { NativeV5.configClose(handle) }
+        let handle = try Native.value(SzConfig_create())
+        defer { SzConfig_close(handle) }
         return try export(handle)
     }
 }

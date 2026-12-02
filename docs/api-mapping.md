@@ -141,14 +141,15 @@ session (`SzSession_open` or `SzSession_openWithConfigID`, `SzSession_reinit`,
 `SzSession_getActiveConfigID`, `SzSession_close`). Each `SzEngine` method calls
 the `SzEngine_*` function of the same name with the session handle;
 `SzConfigManager` calls `SzConfigManager_*`; `SzDiagnostic`, `SzConfig` and
-`SzProduct` call the `_V5` forms (named only in `Internal/Native.swift`).
-Errors come from `SzEnvironment_getLastException`.
+`SzProduct` call their v5 functions. Errors come from
+`SzEnvironment_getLastException`; their kind from `SzError_getCategory` and
+`SzError_getCategories` (`libSzError.h`).
 
 Not wrapped:
 
 - `SzEnvironment_setBundleArchive`, `SzEnvironment_setBundleArchiveFromMemory`.
 - `SzSession_resetStats`, `SzConfigManager_checkConfigForProcess`.
-- `SzProduct_validateLicenseFile_V5`, `SzProduct_validateLicenseStringBase64_V5`.
+- `SzProduct_validateLicenseFile`, `SzProduct_validateLicenseStringBase64`.
 - More than one session per environment (a later multi-session API).
 - `libSzEngineFlags.h` and `libSzEngineFlagGroups.h`: the same flags as
   `szflags.json`, from which `SzFlags` is generated.
