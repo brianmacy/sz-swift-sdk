@@ -1,16 +1,20 @@
-// Umbrella header for the Senzing V4 C API (Senzing 4.5 or later).
+// Umbrella header for the Senzing v5 session C API.
 //
-// The classic per-subsystem headers provide init/destroy/reinit, the
-// last-exception accessors and SzProduct_getVersion/getLicense; libSzLogging.h
-// provides the process-wide logging callbacks and default sink. The helper
-// header provides the struct-returning `*_helper` functions, whose response
-// buffers are released with SzHelper_free.
+// libSzEnvironment.h initializes the process-wide runtime and reports every
+// v5 error (one thread-local last exception); libSzSession.h opens a session on
+// one repository. The engine, config-manager and diagnostic functions take the
+// session handle first; the config and product functions are process-level.
+// Results are the structs of the helper header, whose response buffers are
+// released with SzHelper_free. libSzLogging.h provides the process-wide
+// logging callbacks and default sink.
 #ifndef CSENZING_H
 #define CSENZING_H
 
-#include <libSz.h>
+#include <libSzEnvironment.h>
+#include <libSzSession.h>
+#include <libSzEngine.h>
 #include <libSzConfig.h>
-#include <libSzConfigMgr.h>
+#include <libSzConfigManager.h>
 #include <libSzDiagnostic.h>
 #include <libSzLogging.h>
 #include <libSzProduct.h>

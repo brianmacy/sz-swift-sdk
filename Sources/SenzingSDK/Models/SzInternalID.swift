@@ -1,4 +1,6 @@
-/// The engine's internal ID for a record's observation (`INTERNAL_ID`).
+/// An engine ID that is reported as a JSON integer or an opaque string: a
+/// record's observation (`INTERNAL_ID`) or a library feature reference
+/// (`LIB_FEAT_REF`).
 ///
 /// The engine reports it as a JSON integer or as an opaque string; both
 /// decode, and encoding writes the value back in the form it was read.

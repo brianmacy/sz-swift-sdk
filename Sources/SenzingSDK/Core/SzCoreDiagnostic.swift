@@ -1,41 +1,42 @@
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzDiagnostic`` over the native engine, mirroring the C# `SzCoreDiagnostic`.
+///
+/// Every call runs on the environment's session.
 public final class SzCoreDiagnostic: SzDiagnostic {
     let state: EnvironmentState
+    let session: SzSessionHandle
 
-    init(state: EnvironmentState) {
+    init(state: EnvironmentState, session: SzSessionHandle) {
         self.state = state
+        self.session = session
     }
 
     public func getRepositoryInfo() throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            let result = SzDiagnostic_getRepositoryInfo_helper()
-            return try Native.take(result.response, result.returnCode, .diagnostic)
+            try Native.take(NativeV5.diagnosticGetRepositoryInfo(session))
         }
     }
 
     public func checkRepositoryPerformance(secondsToRun: Int) throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            let result = SzDiagnostic_checkRepositoryPerformance_helper(Int64(secondsToRun))
-            return try Native.take(result.response, result.returnCode, .diagnostic)
+            try Native.take(NativeV5.diagnosticCheckRepositoryPerformance(session, Int64(secondsToRun)))
         }
     }
 
-    public func purgeRepository() throws(SzError) {
+    public func purgeRepository(expectedRepositoryID: String) throws(SzError) {
         try state.execute { () throws(SzError) in
-            try Native.check(SzDiagnostic_purgeRepository(), .diagnostic)
+            try Native.check(NativeV5.diagnosticPurgeRepository(session, expectedRepositoryID))
         }
     }
 
     public func getFeature(featureID: Int64) throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            let result = SzDiagnostic_getFeature_helper(featureID)
-            return try Native.take(result.response, result.returnCode, .diagnostic)
+            try Native.take(NativeV5.diagnosticGetFeature(session, featureID))
         }
     }
 }

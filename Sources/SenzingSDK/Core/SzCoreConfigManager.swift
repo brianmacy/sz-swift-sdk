@@ -1,16 +1,18 @@
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzConfigManager`` over the native engine, mirroring the C#
-/// `SzCoreConfigManager`.
+/// `SzCoreConfigManager`. The registry calls run on the environment's session.
 public final class SzCoreConfigManager: SzConfigManager {
     let state: EnvironmentState
+    let session: SzSessionHandle
 
-    init(state: EnvironmentState) {
+    init(state: EnvironmentState, session: SzSessionHandle) {
         self.state = state
+        self.session = session
     }
 
     public func createConfig() throws(SzError) -> any SzConfig {
@@ -29,47 +31,40 @@ public final class SzCoreConfigManager: SzConfigManager {
 
     public func createConfig(configID: Int64) throws(SzError) -> any SzConfig {
         let definition = try state.execute { () throws(SzError) -> String in
-            let result = SzConfigMgr_getConfig_helper(configID)
-            return try Native.take(result.response, result.returnCode, .configManager)
+            try Native.take(SzConfigManager_getConfig(session, configID))
         }
         return SzCoreConfig(state: state, definition: definition)
     }
 
     public func registerConfig(configDefinition: String, configComment: String) throws(SzError) -> Int64 {
         try state.execute { () throws(SzError) -> Int64 in
-            let result = SzConfigMgr_registerConfig_helper(configDefinition, configComment)
-            try Native.check(result.returnCode, .configManager)
-            return result.configID
+            try Native.value(SzConfigManager_registerConfig(session, configDefinition, configComment))
         }
     }
 
     public func getConfigRegistry() throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            let result = SzConfigMgr_getConfigRegistry_helper()
-            return try Native.take(result.response, result.returnCode, .configManager)
+            try Native.take(SzConfigManager_getConfigRegistry(session))
         }
     }
 
     public func getDefaultConfigID() throws(SzError) -> Int64 {
         try state.execute { () throws(SzError) -> Int64 in
-            let result = SzConfigMgr_getDefaultConfigID_helper()
-            try Native.check(result.returnCode, .configManager)
-            return result.configID
+            try Native.value(SzConfigManager_getDefaultConfigID(session))
         }
     }
 
     public func replaceDefaultConfigID(currentDefaultConfigID: Int64, newDefaultConfigID: Int64) throws(SzError) {
         try state.execute { () throws(SzError) in
             try Native.check(
-                SzConfigMgr_replaceDefaultConfigID(currentDefaultConfigID, newDefaultConfigID),
-                .configManager
+                SzConfigManager_replaceDefaultConfigID(session, currentDefaultConfigID, newDefaultConfigID)
             )
         }
     }
 
     public func setDefaultConfigID(_ configID: Int64) throws(SzError) {
         try state.execute { () throws(SzError) in
-            try Native.check(SzConfigMgr_setDefaultConfigID(configID), .configManager)
+            try Native.check(SzConfigManager_setDefaultConfigID(session, configID))
         }
     }
 

@@ -71,6 +71,7 @@ extension SzErrorKind {
         1020: .databaseConnectionLost,  // EAS_ERR_DATABASE_CONNECTION_NEEDS_VALIDATION
         1021: .database,  // EAS_ERR_PREPARED_STATEMENT_ERROR
         1022: .database,  // EAS_ERR_DATABASE_STATEMENT_TIMEOUT
+        1023: .badInput,  // EAS_ERR_DATASTORE_VALUE_TOO_LARGE
         2001: .configuration,  // EAS_ERR_FEATURE_HAS_NO_FTYPE_CODE
         2012: .configuration,  // EAS_ERR_ERRULE_CONFIGURED_FOR_RESOLVE_AND_RELATE
         2015: .configuration,  // EAS_ERR_INVALID_FTYPE_CODE
@@ -346,5 +347,14 @@ extension SzErrorKind {
         9500: .configuration,  // EAS_ERR_TOKEN_LIBRARY_CHECKSUM_MISMATCH
         9802: .configuration,  // EAS_ERR_INBOUND_OBS_CONFIG_CHECKSUM_MISMATCH
         9803: .configuration,  // EAS_ERR_CALC_CONFIGCHKSUM_AND_PARAMSTORE_CONFIGCHKSUM_DONT_MATCH
+        9810: .configuration,  // EAS_ERR_SETTINGS_WRONG_TIER
+        9811: .configuration,  // EAS_ERR_SETTINGS_GROUP_REFUSED
+        9812: .configuration,  // EAS_ERR_SETTINGS_CLUSTER_NAME_COLLISION
+        9813: .configuration,  // EAS_ERR_SETTINGS_VALUE_OUT_OF_RANGE
+        9814: .configuration,  // EAS_ERR_RUNTIME_SETTINGS_MISMATCH
+        9815: .configuration,  // EAS_ERR_SETTINGS_KEY_MOVED
+        9816: .configuration,  // EAS_ERR_METAPHONE_MISMATCH
+        9817: .configuration,  // EAS_ERR_CROSS_SCRIPT_KEY_POLICY_MISMATCH
+        9836: .configuration,  // SZ_ERR_SESSION_NO_CONFIG
     ]
 }

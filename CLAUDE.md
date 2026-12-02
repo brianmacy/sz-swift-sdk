@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-`sz-swift-sdk` is an unofficial Swift SDK for Senzing V4. It follows the C#
+`sz-swift-sdk` is an unofficial Swift SDK for Senzing (v5 session C API on this branch). It follows the C#
 SDK's object model (as `sz-cpp-sdk` and `sz-rust-sdk` do) with Swift naming
 and Swift 6 types. [docs/api-mapping.md](docs/api-mapping.md) is the C# to
 Swift contract. The repository is public: no internal details, unreleased
@@ -42,18 +42,22 @@ tools/tsan.sh                                # ThreadSanitizer, macOS, local onl
 swift run example_load_truthset
 ```
 
-Run `tools/senzing-pkgconfig.sh [er-dir]` once per runtime (writes `senzing.pc`). Set `SENZING_DIR` so the test support finds the same runtime's resources.
+Run `tools/senzing-pkgconfig.sh [er-dir] [out-dir]` once per runtime (writes `senzing.pc`; with an
+out-dir, point `PKG_CONFIG_PATH` at it). A v5 build distribution works as the er-dir. Set `SENZING_DIR` so the test support finds the same runtime's resources.
 Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-pinned dependencies.
 
 ## Rules
 
 - **Ground every C call in the installed headers** (`<runtime>/er/sdk/c/*.h`,
-  `szhelpers/SzLang_helpers.h`), never memory. Use the `*_helper` functions;
-  free every helper response buffer with `SzHelper_free` (`Native.take`), and
-  never free the `SzProduct_getVersion` / `getLicense` buffers (engine-owned).
-  Export handles are released with `Sz_closeExportReport_helper`.
+  `szhelpers/SzLang_helpers.h`), never memory. The v5 session API: free every
+  `SzStringResult` response with `SzHelper_free` (`Native.take`). Export
+  handles are released with `SzEngine_closeExportReport`. The transitional
+  `_V5` names live only in `NativeV5` (`Internal/Native.swift`).
 - **Read native errors on the calling thread**, immediately after the call:
-  the last-exception state is per thread.
+  the one v5 last exception (`SzEnvironment_getLastException`) is per thread.
+- **Settings**: `SettingsTiers` splits the one settings document into the
+  runtime groups (`SzEnvironment_init`, fixed for the process: SENZ9814) and
+  the session groups (`SzSession_open`). Tests use one runtime per process.
 - **Every native call runs inside `EnvironmentState.execute`** (shared lock);
   `destroy()` takes the lock exclusively. Never nest `execute`.
 - **`SzAsyncEngine` runs calls on its own pthread workers**, never GCD or the
@@ -61,8 +65,8 @@ Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-p
   are generated; edit `SzEngine`, then run `swift tools/generate-async-engine.swift`.
 - **`SzLogging` is the exception**: process-wide, outside any environment's
   lock and lifetime. Each registration's slot is native `user_data`; sink
-  changes inside a callback throw `.configuration`. Logging tests change state
-  only while no engine is initialized and restore stderr/legacy/ERROR.
+  changes inside a callback throw `.configuration`. Logging tests restore
+  stderr/legacy/ERROR.
 - **Typed throws everywhere**: `throws(SzError)`. Closures passed to typed APIs
   need an explicit `throws(SzError)` annotation.
 - **Protocol defaults** live in `SzEngine+Defaults.swift` as same-signature

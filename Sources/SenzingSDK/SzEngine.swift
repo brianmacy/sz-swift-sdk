@@ -6,9 +6,9 @@
 /// ``SzEngine/closeExportReport(_:)``.
 public struct SzExportHandle: Hashable, Sendable {
     /// The native handle value.
-    public let rawValue: UInt
+    public let rawValue: UInt64
 
-    public init(rawValue: UInt) {
+    public init(rawValue: UInt64) {
         self.rawValue = rawValue
     }
 }

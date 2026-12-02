@@ -4,7 +4,7 @@
 [![Docs](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/docs.yml/badge.svg)](https://brianmacy.github.io/sz-swift-sdk/documentation/senzingsdk/)
 [![Security](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/security.yml/badge.svg)](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/security.yml)
 
-An idiomatic Swift SDK for [Senzing](https://senzing.com) V4 entity resolution,
+An idiomatic Swift SDK for [Senzing](https://senzing.com) entity resolution,
 for Swift developers on Apple platforms and Linux. It follows the object model
 of the official C# SDK (`SzEnvironment` → `SzEngine`, `SzConfigManager`,
 `SzConfig`, `SzDiagnostic`, `SzProduct`), like its siblings
@@ -14,7 +14,8 @@ typed throws, `Sendable` subsystems, an `async` actor for Swift concurrency,
 and `Codable` results.
 
 All entity resolution is done by the native Senzing engine (`libSz`); this
-package binds its stable C API.
+package binds its v5 session C API: an environment initializes the process
+runtime and opens one session on the repository its settings name.
 
 > This is an unofficial SDK; it is not supported by Senzing, Inc. Licensed
 > under Apache-2.0. It requires a separate Senzing installation, which has its
@@ -27,7 +28,7 @@ package binds its stable C API.
 | | |
 |---|---|
 | Swift | 6.0 or later (Swift 6 language mode) |
-| Senzing | 4.5 or later, installed separately |
+| Senzing | 5.0 or later, installed separately |
 | macOS | 15 or later, Apple silicon (the Senzing Homebrew cask) |
 | Linux | x86-64 or arm64 with the Senzing apt packages (CI: Ubuntu 24.04) |
 | iOS | 18 or later, with a Senzing `Sz.xcframework` you provide: see [iOS](#ios) |
@@ -151,6 +152,11 @@ do {
 On macOS with the Homebrew cask, the same paths are under
 `$(brew --prefix)/opt/senzing`: `er/etc` (`CONFIGPATH`), `er/resources` and
 `data`.
+
+The SDK splits these settings by group: `PIPELINE` (and every other runtime
+group) initializes the process runtime, which is fixed for the life of the
+process; `SQL`, `HYBRID`, `DATA_ENCRYPTION`, `ER`, `LDR`, `STORE` (and the
+cluster groups `HYBRID` names) open the environment's session.
 
 The repository needs its schema and a default configuration that registers
 `CUSTOMERS`; the [examples](Examples/README.md) and the tests create a fresh

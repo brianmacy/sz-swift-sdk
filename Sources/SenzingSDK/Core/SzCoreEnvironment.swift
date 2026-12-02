@@ -1,9 +1,9 @@
 import Foundation
 
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzEnvironment`` over the native Senzing engine, mirroring the C#
@@ -37,7 +37,13 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     let state: EnvironmentState
     private let subsystems = Locked(Subsystems())
 
+    /// The native tiers this environment has started, and the subsystems
+    /// created over them.
     private struct Subsystems {
+        /// Whether `SzEnvironment_init` succeeded.
+        var environmentInitialized = false
+        /// The one session (`SzSession_open`), once opened.
+        var session: SzSessionHandle?
         var product: SzCoreProduct?
         var engine: SzCoreEngine?
         var configManager: SzCoreConfigManager?
@@ -52,13 +58,22 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     /// Tracks the one active environment in the process.
     private static let activeInstance = Locked<ActiveInstance?>(nil)
 
-    /// Creates an environment. Native subsystems are initialized lazily, on
-    /// the first call to their `get...` accessor.
+    /// Creates an environment. The native tiers start lazily: the process
+    /// runtime (`SzEnvironment_init`) on the first `get...` accessor, and the
+    /// environment's one session (`SzSession_open`, on the repository the
+    /// settings name) on the first call that needs a repository: the engine,
+    /// config manager, diagnostic and ``getActiveConfigID()``.
     ///
     /// - Parameters:
-    ///   - instanceName: A name that identifies this process in native logs.
-    ///     Blank means ``defaultInstanceName``.
+    ///   - instanceName: A name that identifies this process in native logs;
+    ///     also the session's name. Blank means ``defaultInstanceName``.
     ///   - settings: The engine settings JSON. Blank means ``defaultSettings``.
+    ///     The SDK splits it by group: the runtime groups (`PIPELINE`, ...)
+    ///     initialize the process runtime, the session groups (`SQL`,
+    ///     `HYBRID`, `DATA_ENCRYPTION`, `ER`, `LDR`, `STORE` and the clusters
+    ///     `HYBRID` names) open the session. The runtime groups are fixed for
+    ///     the life of the process: a later environment with other runtime
+    ///     groups fails (SENZ9814).
     ///   - verboseLogging: Whether to enable verbose native logging.
     ///   - configID: A registered configuration to use instead of the
     ///     repository's default configuration.
@@ -118,39 +133,27 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     }
 
     public func getProduct() throws(SzError) -> any SzProduct {
-        try initializeOnce(\.product) { () throws(SzError) in
-            try Native.check(SzProduct_init(instanceName, settings, verboseFlag), .product)
+        try initializeOnce(\.product) { (cache) throws(SzError) in
+            try startEnvironment(&cache)
             return SzCoreProduct(state: state)
         }
     }
 
     public func getEngine() throws(SzError) -> any SzEngine {
-        try coreEngine()
+        try initializeOnce(\.engine) { (cache) throws(SzError) in
+            SzCoreEngine(state: state, session: try openSession(&cache))
+        }
     }
 
     public func getConfigManager() throws(SzError) -> any SzConfigManager {
-        try initializeOnce(\.configManager) { () throws(SzError) in
-            try Native.check(SzConfig_init(instanceName, settings, verboseFlag), .config)
-            let returnCode = SzConfigMgr_init(instanceName, settings, verboseFlag)
-            if returnCode != 0 {
-                let error = Native.lastError(.configManager)
-                SzConfig_destroy()
-                throw error
-            }
-            return SzCoreConfigManager(state: state)
+        try initializeOnce(\.configManager) { (cache) throws(SzError) in
+            SzCoreConfigManager(state: state, session: try openSession(&cache))
         }
     }
 
     public func getDiagnostic() throws(SzError) -> any SzDiagnostic {
-        try initializeOnce(\.diagnostic) { () throws(SzError) in
-            let returnCode =
-                if let configID = state.configID {
-                    SzDiagnostic_initWithConfigID(instanceName, settings, configID, verboseFlag)
-                } else {
-                    SzDiagnostic_init(instanceName, settings, verboseFlag)
-                }
-            try Native.check(returnCode, .diagnostic)
-            return SzCoreDiagnostic(state: state)
+        try initializeOnce(\.diagnostic) { (cache) throws(SzError) in
+            SzCoreDiagnostic(state: state, session: try openSession(&cache))
         }
     }
 
@@ -159,24 +162,21 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     }
 
     public func getActiveConfigID() throws(SzError) -> Int64 {
-        _ = try coreEngine()
-        return try state.execute { () throws(SzError) -> Int64 in
-            let result = Sz_getActiveConfigID_helper()
-            try Native.check(result.returnCode, .engine)
-            return result.configID
+        try state.execute { () throws(SzError) -> Int64 in
+            let session = try subsystems.withLock { (cache) throws(SzError) in try openSession(&cache) }
+            var configID: Int64 = 0
+            try Native.check(SzSession_getActiveConfigID(session, &configID))
+            return configID
         }
     }
 
     public func reinitialize(configID: Int64) throws(SzError) {
         try state.execute { () throws(SzError) in
             try subsystems.withLock { (cache) throws(SzError) in
-                if cache.engine != nil {
-                    try Native.check(Sz_reinit(configID), .engine)
+                if let session = cache.session {
+                    try Native.check(SzSession_reinit(session, configID))
                 }
-                if cache.diagnostic != nil {
-                    try Native.check(SzDiagnostic_reinit(configID), .diagnostic)
-                }
-                // Recorded only on success; subsystems created later use it.
+                // Recorded only on success; a session opened later uses it.
                 state.configID = configID
             }
         }
@@ -189,18 +189,14 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
         let identifier = ObjectIdentifier(self)
         state.destroy {
             subsystems.withLock { cache in
-                if cache.diagnostic != nil {
-                    SzDiagnostic_destroy()
+                // No call is in flight (destroy holds the exclusive lock), so
+                // the close drains nothing; SzEnvironment_destroy would close
+                // the session as well.
+                if let session = cache.session {
+                    SzSession_close(session)
                 }
-                if cache.configManager != nil {
-                    SzConfigMgr_destroy()
-                    SzConfig_destroy()
-                }
-                if cache.product != nil {
-                    SzProduct_destroy()
-                }
-                if cache.engine != nil {
-                    Sz_destroy()
+                if cache.environmentInitialized {
+                    SzEnvironment_destroy()
                 }
                 cache = Subsystems()
             }
@@ -220,31 +216,49 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
         verboseLogging ? 1 : 0
     }
 
-    private func coreEngine() throws(SzError) -> SzCoreEngine {
-        try initializeOnce(\.engine) { () throws(SzError) in
-            let returnCode =
-                if let configID = state.configID {
-                    Sz_initWithConfigID(instanceName, settings, configID, verboseFlag)
-                } else {
-                    Sz_init(instanceName, settings, verboseFlag)
-                }
-            try Native.check(returnCode, .engine)
-            return SzCoreEngine(state: state)
+    /// Initializes the process runtime (the runtime groups of ``settings``)
+    /// unless this environment already did.
+    private func startEnvironment(_ cache: inout Subsystems) throws(SzError) {
+        if cache.environmentInitialized {
+            return
         }
+        let runtime = SettingsTiers(splitting: settings).runtime
+        try Native.check(SzEnvironment_init(instanceName, runtime, verboseFlag))
+        cache.environmentInitialized = true
+    }
+
+    /// Returns the environment's session, opening it (on the session groups
+    /// of ``settings`` and ``configID``) on first use.
+    private func openSession(_ cache: inout Subsystems) throws(SzError) -> SzSessionHandle {
+        if let session = cache.session {
+            return session
+        }
+        try startEnvironment(&cache)
+        let sessionSettings = SettingsTiers(splitting: settings).session
+        var session: SzSessionHandle = 0
+        let returnCode =
+            if let configID = state.configID {
+                SzSession_openWithConfigID(instanceName, sessionSettings, configID, &session)
+            } else {
+                SzSession_open(instanceName, sessionSettings, &session)
+            }
+        try Native.check(returnCode)
+        cache.session = session
+        return session
     }
 
     /// Returns the cached subsystem, creating it on first use. Runs under the
     /// environment's shared lock, so ``destroy()`` cannot interleave.
     private func initializeOnce<T>(
         _ slot: WritableKeyPath<Subsystems, T?>,
-        _ create: () throws(SzError) -> T
+        _ create: (inout Subsystems) throws(SzError) -> T
     ) throws(SzError) -> T {
         try state.execute { () throws(SzError) -> T in
             try subsystems.withLock { (cache) throws(SzError) -> T in
                 if let existing = cache[keyPath: slot] {
                     return existing
                 }
-                let created = try create()
+                let created = try create(&cache)
                 cache[keyPath: slot] = created
                 return created
             }

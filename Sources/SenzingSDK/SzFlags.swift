@@ -24,12 +24,6 @@ public struct SzFlags: OptionSet, Hashable, Sendable, CustomStringConvertible {
     /// Defined by the C# SDK (`SzRedoDefaultFlags`) rather than `szflags.json`.
     public static let redoDefaultFlags: SzFlags = []
 
-    /// Bits that only this SDK interprets; they are never passed to the engine.
-    static let sdkOnlyFlags: SzFlags = .withInfo
-
-    /// The flags passed to the native engine: everything but the SDK-only bits.
-    var nativeValue: Int64 { subtracting(Self.sdkOnlyFlags).rawValue }
-
     public var description: String {
         let digits = String(UInt64(bitPattern: rawValue), radix: 16, uppercase: true)
         return "SzFlags(0x\(digits))"

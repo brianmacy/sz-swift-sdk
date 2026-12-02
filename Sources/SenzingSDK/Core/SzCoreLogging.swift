@@ -2,9 +2,9 @@ import Foundation
 import Synchronization
 
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzLogging`` over the native `libSzLogging` API, mirroring the C#
@@ -56,16 +56,30 @@ public final class SzCoreLogging: SzLogging {
     public func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultOutput")
         guard case .file(let file) = output else {
-            SzLogging_setDefaultOutput(output.outputType.rawValue, nil)
+            try Self.check(SzLogging_setDefaultOutput(output.outputType.rawValue, nil), "SzLogging_setDefaultOutput")
             return
         }
         let path = try Self.writableLogFile(file)
-        SzLogging_setDefaultOutput(output.outputType.rawValue, path)
+        try Self.check(SzLogging_setDefaultOutput(output.outputType.rawValue, path), "SzLogging_setDefaultOutput")
     }
 
     public func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultFormat")
-        SzLogging_setDefaultFormatter(format.rawValue)
+        try Self.check(SzLogging_setDefaultFormatter(format.rawValue), "SzLogging_setDefaultFormatter")
+    }
+
+    /// Throws for a non-zero `libSzLogging` status: -1 invalid argument,
+    /// -2 the output could not be opened (the previous one is kept), -3
+    /// process exit in progress.
+    static func check(_ status: Int32, _ function: String) throws(SzError) {
+        switch status {
+        case 0:
+            return
+        case -1, -2:
+            throw SzError(.badInput, message: "\(function) refused its argument (status \(status))")
+        default:
+            throw SzError(.unrecoverable, message: "\(function) failed (status \(status))")
+        }
     }
 
     public func setDefaultLogLevel(_ level: SzLogLevel) {

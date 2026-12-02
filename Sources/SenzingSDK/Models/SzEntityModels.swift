@@ -45,8 +45,9 @@ public struct SzResolvedEntity: Codable, Hashable, Sendable {
 public struct SzEntityFeature: Codable, Hashable, Sendable {
     /// The representative description of the feature.
     public var featureDescription: String
-    /// The library feature ID.
-    public var libraryFeatureID: Int64?
+    /// The library feature reference (`LIB_FEAT_REF`): an integer, or an
+    /// opaque string token, as the engine reports it.
+    public var libraryFeatureRef: SzInternalID?
     /// The usage type, for example `HOME` or `MAILING`.
     public var usageType: String?
     /// The values grouped under this feature.
@@ -54,7 +55,7 @@ public struct SzEntityFeature: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case featureDescription = "FEAT_DESC"
-        case libraryFeatureID = "LIB_FEAT_ID"
+        case libraryFeatureRef = "LIB_FEAT_REF"
         case usageType = "USAGE_TYPE"
         case values = "FEAT_DESC_VALUES"
     }
@@ -64,12 +65,13 @@ public struct SzEntityFeature: Codable, Hashable, Sendable {
 public struct SzFeatureValue: Codable, Hashable, Sendable {
     /// The value's description.
     public var featureDescription: String
-    /// The library feature ID.
-    public var libraryFeatureID: Int64?
+    /// The library feature reference (`LIB_FEAT_REF`), as on
+    /// ``SzEntityFeature/libraryFeatureRef``.
+    public var libraryFeatureRef: SzInternalID?
 
     enum CodingKeys: String, CodingKey {
         case featureDescription = "FEAT_DESC"
-        case libraryFeatureID = "LIB_FEAT_ID"
+        case libraryFeatureRef = "LIB_FEAT_REF"
     }
 }
 

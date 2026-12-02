@@ -21,7 +21,11 @@ public struct SenzingRuntime: Sendable {
         let fileManager = FileManager.default
         self.erDirectory = erDirectory
         resourcePath = erDirectory.appendingPathComponent("resources")
-        supportPath = erDirectory.deletingLastPathComponent().appendingPathComponent("data")
+        // An installed runtime keeps `data` beside `er`; a build distribution inside it.
+        let innerData = erDirectory.appendingPathComponent("data")
+        supportPath =
+            fileManager.fileExists(atPath: innerData.path)
+            ? innerData : erDirectory.deletingLastPathComponent().appendingPathComponent("data")
         let configCandidates = [
             URL(fileURLWithPath: "/etc/opt/senzing"),
             erDirectory.appendingPathComponent("etc"),
@@ -63,7 +67,7 @@ public struct SenzingRuntime: Sendable {
             "/usr/local/opt/senzing/runtime/er",
             "/opt/senzing/er",
         ]
-        let found = candidates.first { FileManager.default.fileExists(atPath: "\($0)/sdk/c/libSz.h") }
+        let found = candidates.first { FileManager.default.fileExists(atPath: "\($0)/sdk/c/libSzEnvironment.h") }
         return URL(fileURLWithPath: found ?? "/opt/senzing/er")
     }
 }

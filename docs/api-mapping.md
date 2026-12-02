@@ -101,7 +101,7 @@ same; members use Swift naming.
 |---|---|
 | `GetRepositoryInfo()` | `getRepositoryInfo()` |
 | `CheckRepositoryPerformance(seconds)` | `checkRepositoryPerformance(secondsToRun:)` |
-| `PurgeRepository()` | `purgeRepository()` |
+| `PurgeRepository()` | `purgeRepository(expectedRepositoryID:)` (v5: the `repositoryId` from `getRepositoryInfo()`) |
 | `GetFeature(featureID)` | `getFeature(featureID:)` |
 | `GetLicense()` | `getLicense()`; also `as:` |
 | `GetVersion()` | `getVersion()`; also `as:` |
@@ -109,7 +109,7 @@ same; members use Swift naming.
 ## SzLogging
 
 The C# SDK has no logging API. `SzLogging` follows the Senzing C++ and Rust
-SDKs (C# naming) over the 4.5 `libSzLogging.h` C API.
+SDKs (C# naming) over the v5 `libSzLogging.h` C API.
 
 | C++ SDK | Swift | C API |
 |---|---|---|
@@ -126,19 +126,30 @@ SDKs (C# naming) over the 4.5 `libSzLogging.h` C API.
 | `SzLogCallbackOptions(minLevel).WithFormat(f)` | `SzLogCallbackOptions(minLevel:format:)`, `withFormat(_:)` | |
 | `SzLogRecord` / `SzLogEntry` | `SzLogRecord` (an owned value) | |
 
-Not wrapped: `SzLogging_registerThreadLocalCallback` (the 4.5 runtime accepts
-the registration but delivers no messages) and `SzLogging_registerCallback`
-(the legacy-format form of `registerCallbackWithFormat`).
+Not wrapped yet: `SzLogging_registerCallbackEx` / `setDefaultCallbackEx`
+(record delivery with the session name, native release of `user_data`),
+`SzLogging_registerThreadLocalCallback`, `setCallbackLevel` /
+`getCallbackLevel` and the default-output getters; and
+`SzLogging_registerCallback` (the legacy-format form of
+`registerCallbackWithFormat`).
 
 ## C API coverage
 
-Every function in the 4.5 headers is wrapped except these, which the C++ and
-Rust SDKs do not wrap either:
+The SDK binds the Senzing v5 session C API. `SzCoreEnvironment` owns the
+process runtime (`SzEnvironment_init` / `SzEnvironment_destroy`) and one
+session (`SzSession_open` or `SzSession_openWithConfigID`, `SzSession_reinit`,
+`SzSession_getActiveConfigID`, `SzSession_close`). Each `SzEngine` method calls
+the `SzEngine_*` function of the same name with the session handle;
+`SzConfigManager` calls `SzConfigManager_*`; `SzDiagnostic`, `SzConfig` and
+`SzProduct` call the `_V5` forms (named only in `Internal/Native.swift`).
+Errors come from `SzEnvironment_getLastException`.
 
-- `Sz_setBundleArchive`, `Sz_setBundleArchiveFromMemory` (`libSz.h`).
-- `SzProduct_validateLicenseFile`, `SzProduct_validateLicenseStringBase64`
-  (`libSzProduct.h`) and their helpers.
-- The non-`_V2` engine helpers, superseded by the `_V2` forms the SDK calls.
+Not wrapped:
+
+- `SzEnvironment_setBundleArchive`, `SzEnvironment_setBundleArchiveFromMemory`.
+- `SzSession_resetStats`, `SzConfigManager_checkConfigForProcess`.
+- `SzProduct_validateLicenseFile_V5`, `SzProduct_validateLicenseStringBase64_V5`.
+- More than one session per environment (a later multi-session API).
 - `libSzEngineFlags.h` and `libSzEngineFlagGroups.h`: the same flags as
   `szflags.json`, from which `SzFlags` is generated.
 
