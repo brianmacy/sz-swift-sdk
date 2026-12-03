@@ -136,11 +136,12 @@ extension EngineTests {
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
                 instanceName: "reentrancy", settings: repository.settings, verboseLogging: true)
-            let engine = try environment.getEngine()
             let outcome = Mutex<String?>(nil)
             let destroyed = DispatchSemaphore(value: 0)
+            // Native traces SzEnvironment_init on the calling thread, inside
+            // the first getEngine() call.
             let registration = try logging.logging.registerCallback(minLevel: .trace) { record in
-                guard record.message.hasPrefix("Sz_stats("), outcome.withLock({ $0 == nil }) else {
+                guard record.message.hasPrefix("SzEnvironment_init("), outcome.withLock({ $0 == nil }) else {
                     return
                 }
                 outcome.withLock { $0 = "pending" }
@@ -151,13 +152,13 @@ extension EngineTests {
                 }.start()
                 Thread.sleep(forTimeInterval: 0.2)
                 do {
-                    _ = try engine.countRedoRecords()
+                    _ = try environment.getProduct()
                     outcome.withLock { $0 = "reentered" }
                 } catch {
                     outcome.withLock { $0 = "\(error)" }
                 }
             }
-            _ = try engine.getStats()
+            _ = try environment.getEngine()
             #expect(destroyed.wait(timeout: .now() + 60) == .success, "destroy() finished after the call")
             registration.unregister()
             #expect(environment.isDestroyed)
@@ -172,16 +173,15 @@ extension EngineTests {
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
                 instanceName: "destroy-inside", settings: repository.settings, verboseLogging: true)
-            let engine = try environment.getEngine()
             let seenDuringCall = Mutex<Bool?>(nil)
             let registration = try logging.logging.registerCallback(minLevel: .trace) { record in
-                guard record.message.hasPrefix("Sz_stats("), seenDuringCall.withLock({ $0 == nil }) else {
+                guard record.message.hasPrefix("SzEnvironment_init("), seenDuringCall.withLock({ $0 == nil }) else {
                     return
                 }
                 environment.destroy()  // returns at once: waiting here would deadlock
                 seenDuringCall.withLock { $0 = environment.isDestroyed }
             }
-            #expect(try engine.getStats().contains("workload"), "the running call completes")
+            let engine = try environment.getEngine()  // the running call completes
             registration.unregister()
             #expect(seenDuringCall.withLock { $0 } == false, "not destroyed while the call ran")
             #expect(environment.isDestroyed, "destroyed when the call returned")

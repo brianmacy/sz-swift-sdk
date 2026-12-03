@@ -14,13 +14,13 @@ set -euo pipefail
 er="${1:-${SENZING_DIR:-}}"
 if [ -z "$er" ]; then
     for candidate in /opt/homebrew/opt/senzing/er /usr/local/opt/senzing/er /opt/senzing/er; do
-        if [ -f "$candidate/sdk/c/libSz.h" ]; then
+        if [ -f "$candidate/sdk/c/libSzEnvironment.h" ]; then
             er="$candidate"
             break
         fi
     done
 fi
-if [ -z "$er" ] || [ ! -f "$er/sdk/c/libSz.h" ]; then
+if [ -z "$er" ] || [ ! -f "$er/sdk/c/libSzEnvironment.h" ]; then
     echo "No Senzing runtime found: pass its er directory or set SENZING_DIR." >&2
     exit 1
 fi

@@ -1,6 +1,6 @@
 # ``SenzingSDK``
 
-An idiomatic Swift SDK for Senzing V4 entity resolution.
+An idiomatic Swift SDK for Senzing entity resolution, over the v5 session C API.
 
 ## Overview
 

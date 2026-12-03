@@ -30,11 +30,8 @@ try logging.setDefaultOutput(.stderr)
 
 ### When to change logging
 
-Native applies sinks to its loggers as they are created. Register and
-unregister callbacks, and change the default callback, output or format, only
-before the first subsystem is initialized or after the environment is
-destroyed. ``SzLogging/setDefaultLogLevel(_:)`` and
-``SzLogging/getEffectiveLogLevel()`` are safe at any time.
+Every logging call is safe at any time, from any thread, also while an
+environment is initialized and other threads are logging.
 
 ### Callbacks
 
@@ -55,21 +52,21 @@ the callback is registered.
 
 ``SzLogging/setDefaultOutput(_:)`` sends the default sink to stderr, stdout, a
 file or nowhere; ``SzLogging/setDefaultCallback(_:_:)`` makes a callback the
-default sink. Changing the output resets the default format to
-``SzLogFormat/legacy``, so call ``SzLogging/setDefaultFormat(_:)`` afterwards.
-A file is created with its parent directories, truncated when opened, and
-flushed when the output is replaced and at process exit.
+default sink. Changing the output keeps the default level and format. A file
+is created with its parent directories, truncated when opened, and flushed
+when the output is replaced, when the environment is destroyed, and at process
+exit.
 
 ### Verbose logging
 
-`verboseLogging: true` on ``SzCoreEnvironment`` makes the subsystems log their
-calls at ``SzLogLevel/trace``; a callback registered at that level receives
-them.
+`verboseLogging: true` on ``SzCoreEnvironment`` makes native log the runtime
+setup, starting with an `SzEnvironment_init(...)` message at
+``SzLogLevel/trace``; a callback registered at that level receives them.
 
 ### Not wrapped
 
-`SzLogging_registerThreadLocalCallback` is not wrapped: the Senzing 4.5 runtime
-accepts such a registration but delivers no messages to it.
+The v5 `SzLogging_registerCallbackEx` family (thread-local registrations,
+per-registration levels, the session name on each record) is not wrapped yet.
 
 ## Topics
 

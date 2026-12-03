@@ -4,7 +4,7 @@
 [![Docs](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/docs.yml/badge.svg)](https://brianmacy.github.io/sz-swift-sdk/documentation/senzingsdk/)
 [![Security](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/security.yml/badge.svg)](https://github.com/brianmacy/sz-swift-sdk/actions/workflows/security.yml)
 
-An idiomatic Swift SDK for [Senzing](https://senzing.com) V4 entity resolution,
+An idiomatic Swift SDK for [Senzing](https://senzing.com) entity resolution,
 for Swift developers on Apple platforms and Linux. It follows the object model
 of the official C# SDK (`SzEnvironment` → `SzEngine`, `SzConfigManager`,
 `SzConfig`, `SzDiagnostic`, `SzProduct`), like its siblings
@@ -14,7 +14,8 @@ typed throws, `Sendable` subsystems, an `async` actor for Swift concurrency,
 and `Codable` results.
 
 All entity resolution is done by the native Senzing engine (`libSz`); this
-package binds its stable C API.
+package binds its v5 session C API: an environment initializes the process
+runtime and opens one session on the repository its settings name.
 
 > This is an unofficial SDK; it is not supported by Senzing, Inc. Licensed
 > under Apache-2.0. It requires a separate Senzing installation, which has its
@@ -27,7 +28,7 @@ package binds its stable C API.
 | | |
 |---|---|
 | Swift | 6.0 or later (Swift 6 language mode) |
-| Senzing | 4.5 or later, installed separately |
+| Senzing | 5.0 or later, installed separately |
 | macOS | 15 or later, Apple silicon (the Senzing Homebrew cask) |
 | Linux | x86-64 or arm64 with the Senzing apt packages (CI: Ubuntu 24.04) |
 | iOS | 18 or later, with a Senzing `Sz.xcframework` you provide: see [iOS](#ios) |
@@ -152,6 +153,11 @@ On macOS with the Homebrew cask, the same paths are under
 `$(brew --prefix)/opt/senzing`: `er/etc` (`CONFIGPATH`), `er/resources` and
 `data`.
 
+The SDK splits these settings by group: `PIPELINE` (and every other runtime
+group) initializes the process runtime, which is fixed for the life of the
+process; `SQL`, `HYBRID`, `DATA_ENCRYPTION`, `ER`, `LDR`, `STORE` (and the
+cluster groups `HYBRID` names) open the environment's session.
+
 The repository needs its schema and a default configuration that registers
 `CUSTOMERS`; the [examples](Examples/README.md) and the tests create a fresh
 SQLite repository that way.
@@ -167,7 +173,7 @@ SQLite repository that way.
 | `SzAsyncEngine` | Every engine method as `async`, on a fixed pool of worker threads. |
 | `SzLogging` | Native log callbacks, default output, format and level (`environment.getLogging()`). |
 | `SzFlags` | An `OptionSet` of every flag in `szflags.json`; each method defaults to its `...DefaultFlags` (for getting started: production code should pass the flags it needs). |
-| `SzError`, `SzErrorKind` | Typed errors in the C# exception hierarchy, generated from `szerrors.json`. |
+| `SzError`, `SzErrorKind` | Typed errors in the C# exception hierarchy; each code's kind comes from the runtime's error categories (`libSzError.h`). |
 
 Names follow the C# SDK in Swift form: `AddRecord` → `addRecord`,
 `SzEntityDefaultFlags` → `.entityDefaultFlags`, `SzNotFoundException` →
@@ -255,8 +261,8 @@ own SQLite repository from the schema shipped with the runtime (with the
 `sqlite3` tool) and deletes it afterwards. Engine suites run serially because
 the native engine is one per process. See [TEST_STANDARDS.md](TEST_STANDARDS.md).
 
-`SzFlags` constants and the error-code table are generated from the runtime's
-`szflags.json` and `szerrors.json`:
+`SzFlags` constants are generated from the runtime's `szflags.json` (error
+kinds need no table: the runtime names each code's category):
 
 ```bash
 swift tools/generate-sdk-tables.swift

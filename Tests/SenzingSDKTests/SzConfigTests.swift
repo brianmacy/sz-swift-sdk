@@ -1,3 +1,4 @@
+import Foundation
 import SenzingSDK
 import SenzingTestSupport
 import Testing
@@ -110,7 +111,7 @@ extension EngineTests {
             let fixture = try EngineFixture()
             let product = try fixture.environment.getProduct()
             let version = try product.getVersion(as: SzVersionInfo.self)
-            #expect(version.version.hasPrefix("4."))
+            #expect(version.version.hasPrefix("5."))
             #expect(version.productName.isEmpty == false)
             #expect(version.compatibilityVersion?.configVersion.isEmpty == false)
             #expect(version.schemaVersion?.engineSchemaVersion.isEmpty == false)
@@ -126,9 +127,24 @@ extension EngineTests {
             let diagnostic = try fixture.environment.getDiagnostic()
             #expect(try diagnostic.getRepositoryInfo().contains("sqlite3"))
             #expect(try diagnostic.checkRepositoryPerformance(secondsToRun: 1).contains("numRecordsInserted"))
-            #expect(try diagnostic.getFeature(featureID: 1).contains("LIB_FEAT_ID"))
+            let entity = try fixture.engine.getEntity(
+                dataSourceCode: "CUSTOMERS", recordID: "1001", flags: .entityIncludeAllFeatures,
+                as: SzEntityResponse.self)
+            let feature = try #require(entity.resolvedEntity.features?["ADDRESS"]?.first)
+            let featureID = try #require(feature.libraryFeatureRef?.intValue)
+            #expect(feature.values?.first?.libraryFeatureRef?.intValue == featureID)
+            #expect(try diagnostic.getFeature(featureID: featureID).contains(#""LIB_FEAT_REF":\#(featureID)"#))
             expectSzError(.general) { _ = try diagnostic.getFeature(featureID: -5) }
-            try diagnostic.purgeRepository()
+            let info = try diagnostic.getRepositoryInfo()
+            let root = try JSONSerialization.jsonObject(with: Data(info.utf8)) as? [String: Any]
+            let repositoryID = try #require(root?["repositoryId"] as? String)
+            // Another repository's ID is refused before anything is deleted.
+            let refused = expectSzError(.general) {
+                try diagnostic.purgeRepository(expectedRepositoryID: "not-this-repository")
+            }
+            #expect(refused?.errorCode == 9825)
+            #expect(try fixture.entityID("CUSTOMERS", "1001") > 0)
+            try diagnostic.purgeRepository(expectedRepositoryID: repositoryID)
             expectSzError(.notFound) {
                 _ = try fixture.engine.getEntity(dataSourceCode: "CUSTOMERS", recordID: "1001")
             }

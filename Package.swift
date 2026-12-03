@@ -1,6 +1,6 @@
 // swift-tools-version: 6.0
 //
-// SenzingSDK: an unofficial, idiomatic Swift SDK over the Senzing V4 C API.
+// SenzingSDK: an unofficial, idiomatic Swift SDK over the Senzing v5 session C API.
 //
 // The package binds the C headers and the `libSz` shared library of an
 // INSTALLED Senzing runtime; nothing from the runtime is vendored here. SwiftPM

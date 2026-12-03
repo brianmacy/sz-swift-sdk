@@ -9,21 +9,29 @@ import Foundation
 /// ├── badInput
 /// │   ├── notFound
 /// │   └── unknownDataSource
+/// ├── closeInCall
 /// ├── configuration
 /// ├── replaceConflict
+/// ├── sessionClosed
 /// ├── retryable
+/// │   ├── closeTimedOut
 /// │   ├── databaseConnectionLost
 /// │   ├── databaseTransient
-/// │   └── retryTimeoutExceeded
+/// │   ├── destroyIncomplete
+/// │   ├── retryTimeoutExceeded
+/// │   └── sessionCapReached
 /// └── unrecoverable
 ///     ├── database
 ///     ├── license
 ///     ├── notInitialized
+///     ├── sessionFaulted
 ///     └── unhandled
 /// ```
 ///
-/// Native error codes are assigned to kinds by the `szerrors.json` file that
-/// ships with the Senzing runtime (see `tools/generate-sdk-tables.swift`).
+/// The runtime names the category of each native error code
+/// (`SzError_getCategory`, `libSzError.h`); the SDK keeps no code table. A
+/// category name maps to the kind of the same ``rawValue``; a category this SDK
+/// does not know maps to its nearest known parent (`SzError_getCategories`).
 ///
 /// Two kinds sit outside the engine tree because they are raised by this SDK,
 /// not by the engine: ``environmentDestroyed`` (C#
@@ -61,6 +69,22 @@ public enum SzErrorKind: String, CaseIterable, Sendable {
     case notInitialized = "SzNotInitializedError"
     /// An unhandled engine error occurred (C# `SzUnhandledException`).
     case unhandled = "SzUnhandledError"
+    /// The session is closed, closing, or its handle is not valid (SENZ9818).
+    case sessionClosed = "SzSessionClosedError"
+    /// Too many sessions are open (SENZ9819); retry after one closes.
+    case sessionCapReached = "SzSessionCapReachedError"
+    /// A session or the environment was closed from inside a call on it
+    /// (SENZ9820); it closes when the outermost call returns.
+    case closeInCall = "SzCloseInCallError"
+    /// The session is faulted and refuses every call until it is closed
+    /// (SENZ9824).
+    case sessionFaulted = "SzSessionFaultedError"
+    /// The environment's destroy found a call still in flight at its deadline
+    /// (SENZ9832); destroy again.
+    case destroyIncomplete = "SzDestroyIncompleteError"
+    /// A session close found a call still in flight at its timeout (SENZ9833);
+    /// close again.
+    case closeTimedOut = "SzCloseTimedOutError"
     /// The ``SzEnvironment`` was used after ``SzEnvironment/destroy()``
     /// (C# `SzEnvironmentDestroyedException`). Not an engine error.
     case environmentDestroyed = "SzEnvironmentDestroyedError"
@@ -73,13 +97,14 @@ public enum SzErrorKind: String, CaseIterable, Sendable {
         switch self {
         case .general, .environmentDestroyed, .json:
             nil
-        case .badInput, .configuration, .replaceConflict, .retryable, .unrecoverable:
+        case .badInput, .configuration, .replaceConflict, .retryable, .unrecoverable, .sessionClosed, .closeInCall:
             .general
         case .notFound, .unknownDataSource:
             .badInput
-        case .databaseConnectionLost, .databaseTransient, .retryTimeoutExceeded:
+        case .databaseConnectionLost, .databaseTransient, .retryTimeoutExceeded, .sessionCapReached,
+            .destroyIncomplete, .closeTimedOut:
             .retryable
-        case .database, .license, .notInitialized, .unhandled:
+        case .database, .license, .notInitialized, .unhandled, .sessionFaulted:
             .unrecoverable
         }
     }
@@ -96,9 +121,10 @@ public enum SzErrorKind: String, CaseIterable, Sendable {
         return false
     }
 
-    /// The kind that `szerrors.json` assigns to a native error code.
+    /// The kind the runtime assigns to a native error code
+    /// (`SzError_getCategory`); ``general`` for a code it does not know.
     public static func forErrorCode(_ errorCode: Int64) -> SzErrorKind {
-        kindsByErrorCode[errorCode] ?? .general
+        ErrorCategories.kind(forErrorCode: errorCode)
     }
 }
 
@@ -134,7 +160,7 @@ public struct SzError: Error, Sendable, Equatable, CustomStringConvertible, Loca
         self.message = message
     }
 
-    /// Creates the error that `szerrors.json` assigns to a native error code.
+    /// Creates the error of the kind the runtime assigns to a native error code.
     public init(errorCode: Int64, message: String) {
         self.init(SzErrorKind.forErrorCode(errorCode), errorCode: errorCode, message: message)
     }
@@ -197,6 +223,18 @@ public struct SzError: Error, Sendable, Equatable, CustomStringConvertible, Loca
     public static let notInitialized: SzErrorKind = .notInitialized
     /// Pattern for ``SzErrorKind/unhandled`` and its descendants: `catch SzError.unhandled`.
     public static let unhandled: SzErrorKind = .unhandled
+    /// Pattern for ``SzErrorKind/sessionClosed``: `catch SzError.sessionClosed`.
+    public static let sessionClosed: SzErrorKind = .sessionClosed
+    /// Pattern for ``SzErrorKind/sessionCapReached``: `catch SzError.sessionCapReached`.
+    public static let sessionCapReached: SzErrorKind = .sessionCapReached
+    /// Pattern for ``SzErrorKind/closeInCall``: `catch SzError.closeInCall`.
+    public static let closeInCall: SzErrorKind = .closeInCall
+    /// Pattern for ``SzErrorKind/sessionFaulted``: `catch SzError.sessionFaulted`.
+    public static let sessionFaulted: SzErrorKind = .sessionFaulted
+    /// Pattern for ``SzErrorKind/destroyIncomplete``: `catch SzError.destroyIncomplete`.
+    public static let destroyIncomplete: SzErrorKind = .destroyIncomplete
+    /// Pattern for ``SzErrorKind/closeTimedOut``: `catch SzError.closeTimedOut`.
+    public static let closeTimedOut: SzErrorKind = .closeTimedOut
     /// Pattern for ``SzErrorKind/environmentDestroyed`` and its descendants: `catch SzError.environmentDestroyed`.
     public static let environmentDestroyed: SzErrorKind = .environmentDestroyed
     /// Pattern for ``SzErrorKind/json`` and its descendants: `catch SzError.json`.

@@ -1,7 +1,7 @@
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzConfig`` over the native engine, mirroring the C# `SzCoreConfig`.
@@ -26,24 +26,20 @@ public final class SzCoreConfig: SzConfig {
 
     public func getDataSourceRegistry() throws(SzError) -> String {
         try withHandle { (handle) throws(SzError) -> String in
-            let result = SzConfig_getDataSourceRegistry_helper(handle)
-            return try Native.take(result.response, result.returnCode, .config)
+            try Native.take(SzConfig_getDataSourceRegistry(handle))
         }
     }
 
     @discardableResult
     public func registerDataSource(_ dataSourceCode: String) throws(SzError) -> String {
-        let input = JSONText.dataSourceCode(dataSourceCode)
-        return try withHandle(saving: true) { (handle) throws(SzError) -> String in
-            let result = SzConfig_registerDataSource_helper(handle, input)
-            return try Native.take(result.response, result.returnCode, .config)
+        try withHandle(saving: true) { (handle) throws(SzError) -> String in
+            try Native.take(SzConfig_registerDataSource(handle, dataSourceCode))
         }
     }
 
     public func unregisterDataSource(_ dataSourceCode: String) throws(SzError) {
-        let input = JSONText.dataSourceCode(dataSourceCode)
         try withHandle(saving: true) { (handle) throws(SzError) in
-            try Native.check(SzConfig_unregisterDataSource_helper(handle, input), .config)
+            try Native.check(SzConfig_unregisterDataSource(handle, dataSourceCode))
         }
     }
 
@@ -51,12 +47,12 @@ public final class SzCoreConfig: SzConfig {
     /// exports the changed definition, and always closes the handle.
     private func withHandle<T>(
         saving: Bool = false,
-        _ body: (UInt) throws(SzError) -> T
+        _ body: (UInt64) throws(SzError) -> T
     ) throws(SzError) -> T {
         try state.execute { () throws(SzError) -> T in
             try definition.withLock { (current) throws(SzError) -> T in
                 let handle = try NativeConfig.load(current)
-                defer { SzConfig_close_helper(handle) }
+                defer { SzConfig_close(handle) }
                 let value = try body(handle)
                 if saving {
                     current = try NativeConfig.export(handle)
@@ -67,34 +63,31 @@ public final class SzCoreConfig: SzConfig {
     }
 }
 
-/// Native configuration-handle helpers shared by the config types.
+/// Native configuration-handle helpers shared by the config types. Config
+/// handles are process-level: they need the environment's runtime, not a
+/// session.
 enum NativeConfig {
     /// Loads a configuration definition into a new native handle.
-    static func load(_ definition: String) throws(SzError) -> UInt {
-        let result = SzConfig_load_helper(definition)
-        try Native.check(result.returnCode, .config)
-        return UInt(bitPattern: result.response)
+    static func load(_ definition: String) throws(SzError) -> UInt64 {
+        try Native.value(SzConfig_load(definition))
     }
 
     /// Exports the definition held by a native handle.
-    static func export(_ handle: UInt) throws(SzError) -> String {
-        let result = SzConfig_export_helper(handle)
-        return try Native.take(result.response, result.returnCode, .config)
+    static func export(_ handle: UInt64) throws(SzError) -> String {
+        try Native.take(SzConfig_export(handle))
     }
 
     /// Normalizes a definition: load it, export it, close the handle.
     static func roundTrip(_ definition: String) throws(SzError) -> String {
         let handle = try load(definition)
-        defer { SzConfig_close_helper(handle) }
+        defer { SzConfig_close(handle) }
         return try export(handle)
     }
 
     /// Creates the default template definition.
     static func template() throws(SzError) -> String {
-        let result = SzConfig_create_helper()
-        try Native.check(result.returnCode, .config)
-        let handle = result.response
-        defer { SzConfig_close_helper(handle) }
+        let handle = try Native.value(SzConfig_create())
+        defer { SzConfig_close(handle) }
         return try export(handle)
     }
 }

@@ -6,6 +6,10 @@ import Testing
 
 @testable import SenzingSDK
 
+/// The SDK's record: the v5 `libSzLogging.h` also declares a C `SzLogRecord`,
+/// visible here through `import CSenzing`.
+typealias SzLogRecord = SenzingSDK.SzLogRecord
+
 /// A thread-safe sink of the records a callback receives.
 final class LogCollector: Sendable {
     private let storage = Mutex<[SzLogRecord]>([])
@@ -28,8 +32,6 @@ final class LogCollector: Sendable {
 ///
 /// Logging is process-global, so the default output is silenced on entry and
 /// the native defaults (stderr, legacy format, ERROR) are restored on exit.
-/// Tests change logging only while no engine is initialized, as the
-/// ``SzLogging`` usage rule asks.
 final class LoggingFixture {
     let logging = SzCoreLogging.getInstance()
     let directory: URL
@@ -293,7 +295,7 @@ extension EngineTests {
             #expect(legacy.matching("default-replaced").isEmpty)
         }
 
-        @Test("test_defaultOutputFile writes JSONL after the output change resets the format")
+        @Test("test_defaultOutputFile writes JSONL, kept across output changes")
         func test_defaultOutputFile() throws {
             let fixture = try LoggingFixture()
             let path = fixture.directory.appendingPathComponent("missing/nested/sz.log").path
@@ -307,16 +309,16 @@ extension EngineTests {
             let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
             #expect(object?["severity"] as? String == "error", "\(line)")
 
-            // Changing the output resets the format to legacy, and truncates.
+            // Changing the output keeps the format, and a file is truncated.
             try fixture.logging.setDefaultOutput(.file(path))
-            fixture.emitError("file-legacy")
+            fixture.emitError("file-kept")
             try fixture.logging.setDefaultOutput(.stdout)
             try fixture.logging.setDefaultOutput(.stderr)
             try fixture.logging.setDefaultOutput(.null)
             let text = try fixture.readFile(path)
             #expect(!text.contains("file-jsonl"), "\(text)")
-            let legacy = try #require(text.split(separator: "\n").first { $0.contains("file-legacy") })
-            #expect(!legacy.hasPrefix("{"), "\(legacy)")
+            let kept = try #require(text.split(separator: "\n").first { $0.contains("file-kept") })
+            #expect(kept.hasPrefix("{"), "\(kept)")
         }
 
         @Test("test_defaultOutputFile rejects unusable paths before native")
@@ -329,6 +331,16 @@ extension EngineTests {
             }
             #expect(error?.message.contains("bad.log") == true)
             expectSzError(.badInput) { try fixture.logging.setDefaultOutput(.file(fixture.directory.path)) }
+        }
+
+        @Test("test_status: native logging status codes map to errors")
+        func test_status() throws {
+            try SzCoreLogging.check(0, "f")
+            for status: Int32 in [-1, -2] {
+                let error = expectSzError(.badInput) { try SzCoreLogging.check(status, "f") }
+                #expect(error?.message.contains("status \(status)") == true)
+            }
+            expectSzError(.unrecoverable) { try SzCoreLogging.check(-3, "f") }
         }
 
         @Test("test_effectiveLogLevel follows the default level and registered callbacks")
@@ -352,15 +364,19 @@ extension EngineTests {
         @Test("test_verboseLogging delivers engine trace messages to a callback")
         func test_verboseLogging() throws {
             let fixture = try LoggingFixture()
+            let repository = try TestRepository()
+            defer { repository.remove() }
             let collector = LogCollector()
             let registration = try fixture.logging.registerCallback(minLevel: .trace, collector.add)
-            let environment = try SzCoreEnvironment(instanceName: "logging-verbose", verboseLogging: true)
-            // No repository in the settings: initialization fails, after logging.
-            expectSzError(.general) { _ = try environment.getEngine() }
+            let environment = try SzCoreEnvironment(
+                instanceName: "logging-verbose", settings: repository.settings, verboseLogging: true)
+            _ = try environment.getEngine()
             environment.destroy()
             registration.unregister()
 
-            let trace = collector.records.filter { $0.level == .trace && $0.message.contains("Sz_init(") }
+            let trace = collector.records.filter {
+                $0.level == .trace && $0.message.hasPrefix("SzEnvironment_init(")
+            }
             #expect(trace.count == 1, "\(collector.records)")
             #expect(trace.first?.message.contains("logging-verbose") == true)
         }

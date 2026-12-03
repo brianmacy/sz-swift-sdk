@@ -4,7 +4,7 @@ Install Senzing, add the package, create a repository, and resolve records.
 
 ## Install Senzing
 
-SenzingSDK binds an installed Senzing runtime, version 4.5 or later. Nothing
+SenzingSDK binds an installed Senzing runtime, version 5.0 or later. Nothing
 from the runtime is part of this package.
 
 On macOS (Apple silicon), install the Homebrew cask:

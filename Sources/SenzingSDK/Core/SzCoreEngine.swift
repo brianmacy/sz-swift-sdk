@@ -1,43 +1,46 @@
 #if canImport(Sz)
-import Sz
+internal import Sz
 #else
-import CSenzing
+internal import CSenzing
 #endif
 
 /// The ``SzEngine`` over the native engine, mirroring the C# `SzCoreEngine`.
 ///
-/// Obtain it from ``SzCoreEnvironment/getEngine()``.
+/// Obtain it from ``SzCoreEnvironment/getEngine()``. Every call runs on the
+/// environment's session.
 public final class SzCoreEngine: SzEngine {
     let state: EnvironmentState
+    let session: SzSessionHandle
 
-    init(state: EnvironmentState) {
+    init(state: EnvironmentState, session: SzSessionHandle) {
         self.state = state
+        self.session = session
     }
 
-    /// Runs a native call that returns a helper response buffer.
-    private func call(_ body: () -> (UnsafeMutablePointer<CChar>?, Int64)) throws(SzError) -> String {
+    /// Runs a native call that returns a string result.
+    private func call(_ body: (SzSessionHandle) -> SzStringResult) throws(SzError) -> String {
         try state.execute { () throws(SzError) -> String in
-            let (response, returnCode) = body()
-            return try Native.take(response, returnCode, .engine)
+            try Native.take(body(session))
         }
     }
 
-    /// Runs a native call that returns only a status code.
-    private func call(_ body: () -> Int64) throws(SzError) {
-        try state.execute { () throws(SzError) in
-            try Native.check(body(), .engine)
-        }
+    /// Runs a native call that builds its info document only with
+    /// ``SzFlags/withInfo``: returns the document then, otherwise `nil`.
+    private func call(
+        withInfo flags: SzFlags, _ body: (SzSessionHandle) -> SzStringResult
+    ) throws(SzError) -> String? {
+        let info = try call(body)
+        return flags.contains(.withInfo) ? info : nil
     }
 
     public func primeEngine() throws(SzError) {
-        try call { Sz_primeEngine() }
+        try state.execute { () throws(SzError) in
+            try Native.check(SzEngine_primeEngine(session))
+        }
     }
 
     public func getStats() throws(SzError) -> String {
-        try call {
-            let result = Sz_stats_helper()
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_getStats($0) }
     }
 
     @discardableResult
@@ -46,33 +49,18 @@ public final class SzCoreEngine: SzEngine {
     )
         throws(SzError) -> String?
     {
-        guard flags.contains(.withInfo) else {
-            try call { Sz_addRecord(dataSourceCode, recordID, recordDefinition) }
-            return nil
-        }
-        return try call {
-            let result = Sz_addRecordWithInfo_helper(dataSourceCode, recordID, recordDefinition, flags.nativeValue)
-            return (result.response, result.returnCode)
+        try call(withInfo: flags) {
+            SzEngine_addRecord($0, dataSourceCode, recordID, recordDefinition, flags.rawValue)
         }
     }
 
     public func getRecordPreview(_ recordDefinition: String, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_getRecordPreview_helper(recordDefinition, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_getRecordPreview($0, recordDefinition, flags.rawValue) }
     }
 
     @discardableResult
     public func deleteRecord(dataSourceCode: String, recordID: String, flags: SzFlags) throws(SzError) -> String? {
-        guard flags.contains(.withInfo) else {
-            try call { Sz_deleteRecord(dataSourceCode, recordID) }
-            return nil
-        }
-        return try call {
-            let result = Sz_deleteRecordWithInfo_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call(withInfo: flags) { SzEngine_deleteRecord($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     @discardableResult
@@ -81,26 +69,12 @@ public final class SzCoreEngine: SzEngine {
     ) throws(SzError)
         -> String?
     {
-        guard flags.contains(.withInfo) else {
-            try call { Sz_reevaluateRecord(dataSourceCode, recordID, flags.nativeValue) }
-            return nil
-        }
-        return try call {
-            let result = Sz_reevaluateRecordWithInfo_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call(withInfo: flags) { SzEngine_reevaluateRecord($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     @discardableResult
     public func reevaluateEntity(_ entityID: Int64, flags: SzFlags) throws(SzError) -> String? {
-        guard flags.contains(.withInfo) else {
-            try call { Sz_reevaluateEntity(entityID, flags.nativeValue) }
-            return nil
-        }
-        return try call {
-            let result = Sz_reevaluateEntityWithInfo_helper(entityID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call(withInfo: flags) { SzEngine_reevaluateEntity($0, entityID, flags.rawValue) }
     }
 
     public func searchByAttributes(
@@ -108,14 +82,9 @@ public final class SzCoreEngine: SzEngine {
     ) throws(SzError)
         -> String
     {
-        try call {
-            if let searchProfile, !searchProfile.isEmpty {
-                let result = Sz_searchByAttributes_V3_helper(attributes, searchProfile, flags.nativeValue)
-                return (result.response, result.returnCode)
-            }
-            let result = Sz_searchByAttributes_V2_helper(attributes, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        // A nil (or empty) profile passes NULL: the engine's default profile.
+        let profile = searchProfile.flatMap { $0.isEmpty ? nil : $0 }
+        return try call { SzEngine_searchByAttributes($0, attributes, profile, flags.rawValue) }
     }
 
     public func whySearch(
@@ -123,40 +92,24 @@ public final class SzCoreEngine: SzEngine {
     )
         throws(SzError) -> String
     {
-        // A nil (or empty) profile passes NULL: the engine's default profile.
         let profile = searchProfile.flatMap { $0.isEmpty ? nil : $0 }
-        return try call {
-            let result = Sz_whySearch_V2_helper(attributes, entityID, profile, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        return try call { SzEngine_whySearch($0, attributes, entityID, profile, flags.rawValue) }
     }
 
     public func getEntity(_ entityID: Int64, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_getEntityByEntityID_V2_helper(entityID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_getEntityByEntityID($0, entityID, flags.rawValue) }
     }
 
     public func getEntity(dataSourceCode: String, recordID: String, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_getEntityByRecordID_V2_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_getEntityByRecordID($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     public func getRecord(dataSourceCode: String, recordID: String, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_getRecord_V2_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_getRecord($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     public func findInterestingEntities(_ entityID: Int64, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_findInterestingEntitiesByEntityID_helper(entityID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_findInterestingEntitiesByEntityID($0, entityID, flags.rawValue) }
     }
 
     public func findInterestingEntities(
@@ -164,10 +117,7 @@ public final class SzCoreEngine: SzEngine {
     )
         throws(SzError) -> String
     {
-        try call {
-            let result = Sz_findInterestingEntitiesByRecordID_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_findInterestingEntitiesByRecordID($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     public func findPath(
@@ -178,23 +128,12 @@ public final class SzCoreEngine: SzEngine {
         requiredDataSources: Set<String>,
         flags: SzFlags
     ) throws(SzError) -> String {
-        let degrees = Int64(maxDegrees)
-        let native = flags.nativeValue
-        let avoid = JSONText.entityIDs(avoidEntityIDs)
-        let required = JSONText.dataSources(requiredDataSources)
+        // An empty set passes NULL: nothing to avoid, no source required.
+        let avoid = avoidEntityIDs.isEmpty ? nil : JSONText.entityIDs(avoidEntityIDs)
+        let required = requiredDataSources.isEmpty ? nil : JSONText.dataSources(requiredDataSources)
         return try call {
-            if avoidEntityIDs.isEmpty && requiredDataSources.isEmpty {
-                let result = Sz_findPathByEntityID_V2_helper(startEntityID, endEntityID, degrees, native)
-                return (result.response, result.returnCode)
-            }
-            if requiredDataSources.isEmpty {
-                let result = Sz_findPathByEntityIDWithAvoids_V2_helper(
-                    startEntityID, endEntityID, degrees, avoid, native)
-                return (result.response, result.returnCode)
-            }
-            let result = Sz_findPathByEntityIDIncludingSource_V2_helper(
-                startEntityID, endEntityID, degrees, avoid, required, native)
-            return (result.response, result.returnCode)
+            SzEngine_findPathByEntityID(
+                $0, startEntityID, endEntityID, Int64(maxDegrees), avoid, required, flags.rawValue)
         }
     }
 
@@ -208,25 +147,12 @@ public final class SzCoreEngine: SzEngine {
         requiredDataSources: Set<String>,
         flags: SzFlags
     ) throws(SzError) -> String {
-        let degrees = Int64(maxDegrees)
-        let native = flags.nativeValue
-        let avoid = JSONText.recordKeys(avoidRecordKeys)
-        let required = JSONText.dataSources(requiredDataSources)
+        let avoid = avoidRecordKeys.isEmpty ? nil : JSONText.recordKeys(avoidRecordKeys)
+        let required = requiredDataSources.isEmpty ? nil : JSONText.dataSources(requiredDataSources)
         return try call {
-            if avoidRecordKeys.isEmpty && requiredDataSources.isEmpty {
-                let result = Sz_findPathByRecordID_V2_helper(
-                    startDataSourceCode, startRecordID, endDataSourceCode, endRecordID, degrees, native)
-                return (result.response, result.returnCode)
-            }
-            if requiredDataSources.isEmpty {
-                let result = Sz_findPathByRecordIDWithAvoids_V2_helper(
-                    startDataSourceCode, startRecordID, endDataSourceCode, endRecordID, degrees, avoid, native)
-                return (result.response, result.returnCode)
-            }
-            let result = Sz_findPathByRecordIDIncludingSource_V2_helper(
-                startDataSourceCode, startRecordID, endDataSourceCode, endRecordID, degrees, avoid, required,
-                native)
-            return (result.response, result.returnCode)
+            SzEngine_findPathByRecordID(
+                $0, startDataSourceCode, startRecordID, endDataSourceCode, endRecordID, Int64(maxDegrees), avoid,
+                required, flags.rawValue)
         }
     }
 
@@ -239,9 +165,8 @@ public final class SzCoreEngine: SzEngine {
     ) throws(SzError) -> String {
         let entities = JSONText.entityIDs(entityIDs)
         return try call {
-            let result = Sz_findNetworkByEntityID_V2_helper(
-                entities, Int64(maxDegrees), Int64(buildOutDegrees), Int64(buildOutMaxEntities), flags.nativeValue)
-            return (result.response, result.returnCode)
+            SzEngine_findNetworkByEntityID(
+                $0, entities, Int64(maxDegrees), Int64(buildOutDegrees), Int64(buildOutMaxEntities), flags.rawValue)
         }
     }
 
@@ -254,9 +179,8 @@ public final class SzCoreEngine: SzEngine {
     ) throws(SzError) -> String {
         let records = JSONText.recordKeys(recordKeys)
         return try call {
-            let result = Sz_findNetworkByRecordID_V2_helper(
-                records, Int64(maxDegrees), Int64(buildOutDegrees), Int64(buildOutMaxEntities), flags.nativeValue)
-            return (result.response, result.returnCode)
+            SzEngine_findNetworkByRecordID(
+                $0, records, Int64(maxDegrees), Int64(buildOutDegrees), Int64(buildOutMaxEntities), flags.rawValue)
         }
     }
 
@@ -265,10 +189,7 @@ public final class SzCoreEngine: SzEngine {
     ) throws(SzError)
         -> String
     {
-        try call {
-            let result = Sz_whyRecordInEntity_V2_helper(dataSourceCode, recordID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_whyRecordInEntity($0, dataSourceCode, recordID, flags.rawValue) }
     }
 
     public func whyRecords(
@@ -278,88 +199,59 @@ public final class SzCoreEngine: SzEngine {
         recordID2: String,
         flags: SzFlags
     ) throws(SzError) -> String {
-        try call {
-            let result = Sz_whyRecords_V2_helper(
-                dataSourceCode1, recordID1, dataSourceCode2, recordID2, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_whyRecords($0, dataSourceCode1, recordID1, dataSourceCode2, recordID2, flags.rawValue) }
     }
 
     public func whyEntities(entityID1: Int64, entityID2: Int64, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_whyEntities_V2_helper(entityID1, entityID2, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_whyEntities($0, entityID1, entityID2, flags.rawValue) }
     }
 
     public func howEntity(_ entityID: Int64, flags: SzFlags) throws(SzError) -> String {
-        try call {
-            let result = Sz_howEntityByEntityID_V2_helper(entityID, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        try call { SzEngine_howEntity($0, entityID, flags.rawValue) }
     }
 
     public func getVirtualEntity(_ recordKeys: Set<SzRecordKey>, flags: SzFlags) throws(SzError) -> String {
         let records = JSONText.recordKeys(recordKeys)
-        return try call {
-            let result = Sz_getVirtualEntityByRecordID_V2_helper(records, flags.nativeValue)
-            return (result.response, result.returnCode)
-        }
+        return try call { SzEngine_getVirtualEntity($0, records, flags.rawValue) }
     }
 
     public func exportJsonEntityReport(flags: SzFlags) throws(SzError) -> SzExportHandle {
         try state.execute { () throws(SzError) -> SzExportHandle in
-            let result = Sz_exportJSONEntityReport_helper(flags.nativeValue)
-            try Native.check(result.returnCode, .engine)
-            return SzExportHandle(rawValue: result.exportHandle)
+            SzExportHandle(rawValue: try Native.value(SzEngine_exportJSONEntityReport(session, flags.rawValue)))
         }
     }
 
     public func exportCsvEntityReport(csvColumnList: String, flags: SzFlags) throws(SzError) -> SzExportHandle {
         try state.execute { () throws(SzError) -> SzExportHandle in
-            let result = Sz_exportCSVEntityReport_helper(csvColumnList, flags.nativeValue)
-            try Native.check(result.returnCode, .engine)
-            return SzExportHandle(rawValue: result.exportHandle)
+            SzExportHandle(
+                rawValue: try Native.value(SzEngine_exportCSVEntityReport(session, csvColumnList, flags.rawValue)))
         }
     }
 
     public func fetchNext(_ exportHandle: SzExportHandle) throws(SzError) -> String? {
-        let line = try call {
-            let result = Sz_fetchNext_helper(exportHandle.rawValue)
-            return (result.response, result.returnCode)
-        }
+        let line = try call { SzEngine_fetchNext($0, exportHandle.rawValue) }
         return line.isEmpty ? nil : line
     }
 
     public func closeExportReport(_ exportHandle: SzExportHandle) throws(SzError) {
-        // Export handles are released by their own close call, not SzHelper_free.
-        try call { Sz_closeExportReport_helper(exportHandle.rawValue) }
+        try state.execute { () throws(SzError) in
+            try Native.check(SzEngine_closeExportReport(session, exportHandle.rawValue))
+        }
     }
 
     @discardableResult
     public func processRedoRecord(_ redoRecord: String, flags: SzFlags) throws(SzError) -> String? {
-        guard flags.contains(.withInfo) else {
-            try call { Sz_processRedoRecord(redoRecord) }
-            return nil
-        }
-        // The native helper takes no flags: the info is implied.
-        return try call {
-            let result = Sz_processRedoRecordWithInfo_helper(redoRecord)
-            return (result.response, result.returnCode)
-        }
+        try call(withInfo: flags) { SzEngine_processRedoRecord($0, redoRecord, flags.rawValue) }
     }
 
     public func getRedoRecord() throws(SzError) -> String? {
-        let redo = try call {
-            let result = Sz_getRedoRecord_helper()
-            return (result.response, result.returnCode)
-        }
+        let redo = try call { SzEngine_getRedoRecord($0) }
         return redo.isEmpty ? nil : redo
     }
 
     public func countRedoRecords() throws(SzError) -> Int64 {
         try state.execute { () throws(SzError) -> Int64 in
-            try Native.count(Sz_countRedoRecords(), .engine)
+            try Native.value(SzEngine_countRedoRecords(session))
         }
     }
 }

@@ -6,6 +6,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (breaking: Senzing v5 session C API)
+
+- **Requires Senzing v5.** The SDK binds the v5 session-handle C API
+  (`libSzEnvironment.h`, `libSzSession.h`, `libSzEngine.h`,
+  `libSzConfigManager.h`, and the v5 forms of `SzConfig_*`, `SzDiagnostic_*`,
+  `SzProduct_*`) instead of the deleted v4 API (`libSz.h`, `libSzConfigMgr.h`,
+  the per-subsystem init/destroy functions).
+- **One session per environment.** `SzCoreEnvironment` keeps its initializer,
+  builder and accessors. The first `get...` accessor initializes the process
+  runtime (`SzEnvironment_init`); the first engine, config-manager or
+  diagnostic accessor, or `getActiveConfigID()`, opens the environment's one
+  session (`SzSession_open`, or `SzSession_openWithConfigID` with a
+  `configID`), named after `instanceName`. Every engine, config-manager and
+  diagnostic call runs on that session. `reinitialize(configID:)` is
+  `SzSession_reinit`; `getActiveConfigID()` is `SzSession_getActiveConfigID`;
+  `destroy()` closes the session, then `SzEnvironment_destroy`.
+- **Settings.** `settings` is still one document. The SDK splits it by group:
+  the session groups (`SQL`, `HYBRID`, `DATA_ENCRYPTION`, `ER`, `LDR`, `STORE`
+  and the cluster groups `HYBRID` or `SQL.DEFAULT_HYBRID_CLUSTER` names) open
+  the session, every other group (`PIPELINE`, ...) initializes the runtime.
+  The runtime groups are fixed for the life of the process: an environment
+  with other runtime groups than the first one fails with SENZ9814.
+- **Errors.** Every native error is read from the one thread-local v5 last
+  exception (`SzEnvironment_getLastException`). Its kind comes from the
+  runtime's category API (`libSzError.h`): `SzError_getCategory(code)` names
+  the category, which maps to the `SzErrorKind` of the same name; an unknown
+  name walks the `SzError_getCategories()` parents to the nearest known kind.
+  The generated `SzErrorCodes.swift` table and its `szerrors.json` input are
+  gone; `tools/generate-sdk-tables.swift` now generates only the flags.
+- **Session error kinds:** `sessionClosed` (9818) and `closeInCall` (9820)
+  under `general`; `sessionCapReached` (9819), `destroyIncomplete` (9832) and
+  `closeTimedOut` (9833) under `retryable`; `sessionFaulted` (9824) under
+  `unrecoverable`, with matching `catch SzError.<kind>` patterns.
+- **`SzDiagnostic.purgeRepository(expectedRepositoryID:)`** replaces
+  `purgeRepository()`: pass the `repositoryId` from `getRepositoryInfo()`;
+  another ID is refused (SENZ9825) before anything is deleted.
+- **`SzExportHandle.rawValue`** is `UInt64` (the v5 `SzExportHandle`).
+- **`SzFlags.withInfo`** is passed to the engine (v5 builds the info
+  document only when it is set) instead of being an SDK-only bit.
+- **Models.** `SzEntityFeature` and `SzFeatureValue` decode v5's
+  `LIB_FEAT_REF` (an integer or an opaque string token) as
+  `libraryFeatureRef: SzInternalID?`, replacing `libraryFeatureID`
+  (`LIB_FEAT_ID`).
+- **Product.** `getVersion()` / `getLicense()` use the v5 result buffers
+  (freed by the SDK) and need only the runtime, not a session.
+- **Logging** on the v5 `libSzLogging.h`: `setDefaultOutput(_:)` and
+  `setDefaultFormat(_:)` throw when native returns a non-zero status. Changing
+  the output keeps the default format (v5), and the 4.5 rule to change sinks
+  only while no engine is initialized is gone.
+- The C module is imported `internal`, so the v5 C `SzLogRecord` type never
+  clashes with the SDK's `SzLogRecord` in client code.
+- Tooling: `tools/senzing-pkgconfig.sh` and the test support detect a runtime
+  by `libSzEnvironment.h`; the test support also finds `data` inside the
+  runtime directory (a build distribution's layout).
+- iOS: the package still links a `Sz.xcframework` you provide, which must now
+  be a v5 build.
+- CI installs a released 4.x runtime, so the v5 build and tests cannot pass
+  there until a v5 runtime is installable.
+
 ### Added
 
 - iOS builds against a Senzing `Sz.xcframework` you provide, linked into a

@@ -223,13 +223,8 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 /// The process-wide native logging controls, mirroring the C# `SzLogging`.
 ///
 /// Obtain it from ``SzEnvironment/getLogging()``. Logging is process-wide and
-/// independent of any environment's lifetime.
-///
-/// Change registrations, the default callback, output or format only before
-/// the first engine subsystem is initialized or after the environment is
-/// destroyed: native applies them to loggers as they are created.
-/// ``setDefaultLogLevel(_:)`` and ``getEffectiveLogLevel()`` are safe at any
-/// time.
+/// independent of any environment's lifetime. Every call is safe at any time,
+/// from any thread, also while an environment is initialized.
 ///
 /// Calls that change sinks throw ``SzErrorKind/configuration`` when made from
 /// inside a log callback.
@@ -258,19 +253,20 @@ public protocol SzLogging: AnyObject, Sendable {
     /// Sends the default sink to stderr, stdout, a file or nowhere
     /// (`SzLogging_setDefaultOutput`).
     ///
-    /// Native resets the default format to ``SzLogFormat/legacy`` when the
-    /// output changes, so call ``setDefaultFormat(_:)`` afterwards. A file is
-    /// flushed when the output is replaced and at process exit.
+    /// The default level and format are kept. Native truncates a file when it
+    /// opens it; a file is flushed when the output is replaced, when the
+    /// environment is destroyed, and at process exit.
     ///
     /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
-    ///   cannot be opened for appending; ``SzErrorKind/configuration`` inside
-    ///   a log callback.
+    ///   cannot be opened, or when native refuses the output;
+    ///   ``SzErrorKind/configuration`` inside a log callback.
     func setDefaultOutput(_ output: SzLogOutput) throws(SzError)
 
     /// Sets how the default sink formats messages
     /// (`SzLogging_setDefaultFormatter`).
     ///
-    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback;
+    ///   ``SzErrorKind/badInput`` when native refuses the format.
     func setDefaultFormat(_ format: SzLogFormat) throws(SzError)
 
     /// Sets the native log level (`SzLogging_setLogLevel`). Native keeps it no

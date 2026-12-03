@@ -41,9 +41,4 @@ enum JSONText {
         let items = dataSources.sorted().map(quote)
         return "{\"DATA_SOURCES\":[" + items.joined(separator: ",") + "]}"
     }
-
-    /// `{"DSRC_CODE":"..."}`
-    static func dataSourceCode(_ dataSourceCode: String) -> String {
-        "{\"DSRC_CODE\":\(quote(dataSourceCode))}"
-    }
 }

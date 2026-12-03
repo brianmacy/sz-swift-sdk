@@ -23,7 +23,6 @@ struct InternalTests {
                 == #"{"RECORDS":[{"DATA_SOURCE":"A","RECORD_ID":"1"},{"DATA_SOURCE":"B","RECORD_ID":"2"}]}"#
         )
         #expect(JSONText.dataSources(["W", "C"]) == #"{"DATA_SOURCES":["C","W"]}"#)
-        #expect(JSONText.dataSourceCode("X\"Y") == #"{"DSRC_CODE":"X\"Y"}"#)
     }
 
     @Test("test_config comments follow the C# rules")
@@ -41,10 +40,50 @@ struct InternalTests {
         #expect(ConfigComment.make(from: "not json").isEmpty)
     }
 
-    @Test("test_SDK-only flags are never passed to the engine")
-    func test_nativeValue() {
-        let flags: SzFlags = [.withInfo, .entityIncludeEntityName]
-        #expect(flags.nativeValue == SzFlags.entityIncludeEntityName.rawValue)
+    @Test("test_every runtime error category is a known SzErrorKind with the same parent")
+    func test_runtimeCategories() {
+        let parents = ErrorCategories.parents
+        #expect(parents["SzError"] != nil, "the runtime lists the root category")
+        for (name, parent) in parents {
+            let kind = SzErrorKind(rawValue: name)
+            #expect(kind != nil, "unknown category \(name)")
+            #expect(kind?.parent?.rawValue == parent, "parent of \(name)")
+            #expect(ErrorCategories.kind(forCategory: name, parents: parents) == kind)
+        }
+    }
+
+    @Test("test_an unknown category maps to its nearest known ancestor")
+    func test_categoryWalk() {
+        let parents: [String: String?] = [
+            "SzError": nil, "SzRetryableError": "SzError", "SzFutureError": "SzFutureParentError",
+            "SzFutureParentError": "SzRetryableError", "SzLoopAError": "SzLoopBError", "SzLoopBError": "SzLoopAError",
+        ]
+        #expect(ErrorCategories.kind(forCategory: "SzFutureError", parents: parents) == .retryable)
+        #expect(ErrorCategories.kind(forCategory: "SzOrphanError", parents: parents) == .general)
+        #expect(ErrorCategories.kind(forCategory: "SzLoopAError", parents: parents) == .general)
+        #expect(ErrorCategories.parse("not json").isEmpty)
+        #expect(
+            ErrorCategories.parse(#"{"categories":[{"name":"A","parent":null},{"parent":"A"}]}"#) == ["A": nil])
+    }
+
+    @Test("test_settings split into the runtime and session tiers")
+    func test_settingsTiers() {
+        let settings = """
+            {"PIPELINE":{"CONFIGPATH":"/c"},"SQL":{"CONNECTION":"sqlite3://na:na@/db","DEFAULT_HYBRID_CLUSTER":"C2"},\
+            "HYBRID":{"NAME_KEY":"C1"},"C1":{"DB_1":"x"},"C2":{"DB_1":"y"},"ldr":{"A":"1"},"FEATURES":{"B":"2"}}
+            """
+        let tiers = SettingsTiers(splitting: settings)
+        #expect(tiers.runtime == #"{"FEATURES":{"B":"2"},"PIPELINE":{"CONFIGPATH":"/c"}}"#)
+        #expect(
+            tiers.session
+                == #"{"C1":{"DB_1":"x"},"C2":{"DB_1":"y"},"HYBRID":{"NAME_KEY":"C1"},"ldr":{"A":"1"},"#
+                + #""SQL":{"CONNECTION":"sqlite3://na:na@/db","DEFAULT_HYBRID_CLUSTER":"C2"}}"#
+        )
+        // Not a JSON object: all to the runtime, which reports the error.
+        let invalid = SettingsTiers(splitting: "not json")
+        #expect(invalid.runtime == "not json" && invalid.session == "{}")
+        // A non-object group value is not a cluster map.
+        #expect(SettingsTiers(splitting: #"{"SQL":"x"}"#).session == #"{"SQL":"x"}"#)
     }
 
     @Test("test_JSON conversion errors are json kind")
@@ -65,29 +104,25 @@ struct InternalTests {
 
     @Test("test_native result validation")
     func test_nativeResults() throws {
-        #expect(try Native.count(5, .engine) == 5)
-        for component in [NativeComponent.engine, .config, .configManager, .diagnostic, .product] {
-            // With no pending native error, the last error is empty and general.
-            let error = Native.lastError(component)
-            #expect(error.kind == .general)
-            #expect(error.message.isEmpty)
-            do {
-                _ = try Native.count(-2, component)
-                Issue.record("expected a negative count to throw")
-            } catch {
-                #expect(error.kind == .general)
-            }
-            do {
-                _ = try Native.borrowedString(nil, component)
-                Issue.record("expected NULL to throw")
-            } catch {
-                #expect(error.kind == .general)
-            }
-        }
-        let text = "hello"
-        #expect(try text.withCString { try Native.borrowedString($0, .product) } == "hello")
+        // With no pending native error, the last error is empty and general.
+        let error = Native.lastError()
+        #expect(error.kind == .general)
+        #expect(error.message.isEmpty)
+        #expect(try Native.take(nil, 0) == "")
+        #expect(try Native.value(Int64(5), 0) == 5)
+        expectNativeFailure { () throws(SzError) in _ = try Native.take(nil, -2) }
+        expectNativeFailure { () throws(SzError) in _ = try Native.value(UInt64(0), -2) }
         let missing = try SzJSON.decode(SzWithInfoResponse.self, from: nil as String?)
         #expect(missing.affectedEntities.isEmpty)
+    }
+
+    private func expectNativeFailure(_ body: () throws(SzError) -> Void) {
+        do {
+            try body()
+            Issue.record("expected a failed native result to throw")
+        } catch {
+            #expect(error.kind == .general)
+        }
     }
 
     @Test("test_models tolerate absent optional sections")
