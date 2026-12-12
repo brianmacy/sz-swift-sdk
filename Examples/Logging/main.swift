@@ -28,8 +28,7 @@ func run() throws {
     defer { repository.remove() }
     let environment = try SzCoreEnvironment(
         instanceName: "example_logging",
-        settings: repository.settings,
-        verboseLogging: true
+        settings: repository.settings
     )
     defer { environment.destroy() }
 

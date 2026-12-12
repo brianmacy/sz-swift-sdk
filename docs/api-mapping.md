@@ -23,7 +23,7 @@ same; members use Swift naming.
 | `SzFlag.SzEntityIncludeEntityName` | `SzFlags.entityIncludeEntityName` (the `Sz` prefix dropped, lower camel case) |
 | `SzException` and subclasses | `SzError` with an `SzErrorKind` (same tree) |
 | `SzEnvironmentDestroyedException` | `SzError` of kind `.environmentDestroyed` (outside the engine tree, as in C#) |
-| `SzCoreEnvironment.NewBuilder()...Build()` | `SzCoreEnvironment.newBuilder()...build()`, or `SzCoreEnvironment(instanceName:settings:verboseLogging:configID:)` |
+| `SzCoreEnvironment.NewBuilder()...Build()` | `SzCoreEnvironment.newBuilder()...build()`, or `SzCoreEnvironment(instanceName:settings:configID:)` |
 
 ## SzEnvironment
 

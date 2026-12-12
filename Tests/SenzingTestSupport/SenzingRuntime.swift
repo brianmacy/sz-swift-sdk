@@ -42,15 +42,32 @@ public struct SenzingRuntime: Sendable {
         sqliteSchema = resourcePath.appendingPathComponent("schema/szcore-schema-sqlite-create.sql")
     }
 
-    /// The engine settings JSON for a SQLite repository at `databasePath`.
+    /// `SENZING_TEST_CONNECTION`: a connection template for test repositories,
+    /// with `{path}` standing for the repository file, for a store that creates
+    /// its own schema. Unset, tests use SQLite repositories.
+    public var connectionTemplate: String? {
+        let template = ProcessInfo.processInfo.environment["SENZING_TEST_CONNECTION"] ?? ""
+        return template.isEmpty ? nil : template
+    }
+
+    /// Whether test repositories are SQLite (no ``connectionTemplate``):
+    /// assertions about SQLite's own behavior run only then.
+    public var usesSQLite: Bool {
+        connectionTemplate == nil
+    }
+
+    /// The engine settings JSON for a repository at `databasePath`.
     public func settings(databasePath: String) -> String {
+        let connection =
+            connectionTemplate?.replacingOccurrences(of: "{path}", with: databasePath)
+            ?? "sqlite3://na:na@\(databasePath)"
         let settings: [String: [String: String]] = [
             "PIPELINE": [
                 "CONFIGPATH": configPath.path,
                 "RESOURCEPATH": resourcePath.path,
                 "SUPPORTPATH": supportPath.path,
             ],
-            "SQL": ["CONNECTION": "sqlite3://na:na@\(databasePath)"],
+            "SQL": ["CONNECTION": connection],
         ]
         let data = (try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self)

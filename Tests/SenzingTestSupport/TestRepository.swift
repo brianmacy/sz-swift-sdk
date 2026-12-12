@@ -6,10 +6,11 @@ public struct TestRepositoryError: Error, CustomStringConvertible {
     public let description: String
 }
 
-/// A fresh, isolated SQLite repository in its own temporary directory.
+/// A fresh, isolated repository in its own temporary directory.
 ///
-/// No mocks: the repository is created from the schema script shipped with the
-/// installed runtime (with the `sqlite3` command-line tool), and its default
+/// No mocks: a SQLite repository is created from the schema script shipped with
+/// the installed runtime (with the `sqlite3` command-line tool); a store named
+/// by ``SenzingRuntime/connectionTemplate`` creates its own. The default
 /// configuration is registered through this SDK. ``remove()`` deletes it.
 public final class TestRepository: @unchecked Sendable {
     /// The temporary directory that holds the repository.
@@ -27,7 +28,8 @@ public final class TestRepository: @unchecked Sendable {
     /// `dataSources`.
     public init(dataSources: [String] = Truthset.dataSources) throws {
         let runtime = SenzingRuntime.current
-        guard FileManager.default.fileExists(atPath: runtime.sqliteSchema.path) else {
+        let usesSQLite = runtime.usesSQLite
+        guard !usesSQLite || FileManager.default.fileExists(atPath: runtime.sqliteSchema.path) else {
             throw TestRepositoryError(
                 description: "Missing \(runtime.sqliteSchema.path): install the Senzing runtime "
                     + "(on Linux, the senzingsdk-runtime and senzingsdk-setup packages)."
@@ -39,7 +41,9 @@ public final class TestRepository: @unchecked Sendable {
         databasePath = directory.appendingPathComponent("G2C.db").path
         settings = runtime.settings(databasePath: databasePath)
         self.dataSources = dataSources
-        try Self.applySchema(runtime.sqliteSchema, to: databasePath)
+        if usesSQLite {
+            try Self.applySchema(runtime.sqliteSchema, to: databasePath)
+        }
         defaultConfigID = try Self.registerDefaultConfig(settings: settings, dataSources: dataSources)
     }
 

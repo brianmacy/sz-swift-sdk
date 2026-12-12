@@ -31,8 +31,6 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     public let instanceName: String
     /// The settings JSON (`SENZING_ENGINE_CONFIGURATION_JSON`).
     public let settings: String
-    /// Whether verbose native logging is enabled.
-    public let verboseLogging: Bool
 
     let state: EnvironmentState
     private let subsystems = Locked(Subsystems())
@@ -74,19 +72,16 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
     ///     `HYBRID` names) open the session. The runtime groups are fixed for
     ///     the life of the process: a later environment with other runtime
     ///     groups fails (SENZ9814).
-    ///   - verboseLogging: Whether to enable verbose native logging.
     ///   - configID: A registered configuration to use instead of the
     ///     repository's default configuration.
     /// - Throws: ``SzErrorKind/general`` if another environment is active.
     public init(
         instanceName: String = SzCoreEnvironment.defaultInstanceName,
         settings: String = SzCoreEnvironment.defaultSettings,
-        verboseLogging: Bool = false,
         configID: Int64? = nil
     ) throws(SzError) {
         self.instanceName = Self.normalize(instanceName, fallback: Self.defaultInstanceName)
         self.settings = Self.normalize(settings, fallback: Self.defaultSettings)
-        self.verboseLogging = verboseLogging
         self.state = EnvironmentState(configID: configID)
         let instance = ActiveInstance(identifier: ObjectIdentifier(self), environment: self)
         try Self.activeInstance.withLock { (active) throws(SzError) in
@@ -212,10 +207,6 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
         state.isDestroyed
     }
 
-    private var verboseFlag: Int64 {
-        verboseLogging ? 1 : 0
-    }
-
     /// Initializes the process runtime (the runtime groups of ``settings``)
     /// unless this environment already did.
     private func startEnvironment(_ cache: inout Subsystems) throws(SzError) {
@@ -223,7 +214,7 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
             return
         }
         let runtime = SettingsTiers(splitting: settings).runtime
-        try Native.check(SzEnvironment_init(instanceName, runtime, verboseFlag))
+        try Native.check(SzEnvironment_init(instanceName, runtime))
         cache.environmentInitialized = true
     }
 
@@ -278,13 +269,11 @@ extension SzCoreEnvironment {
     /// let environment = try SzCoreEnvironment.newBuilder()
     ///     .instanceName("my-app")
     ///     .settings(settingsJSON)
-    ///     .verboseLogging(false)
     ///     .build()
     /// ```
     public struct Builder: Sendable {
         private var instanceNameValue = SzCoreEnvironment.defaultInstanceName
         private var settingsValue = SzCoreEnvironment.defaultSettings
-        private var verboseLoggingValue = false
         private var configIDValue: Int64?
 
         public init() {}
@@ -303,13 +292,6 @@ extension SzCoreEnvironment {
             return copy
         }
 
-        /// Enables or disables verbose native logging.
-        public func verboseLogging(_ verboseLogging: Bool) -> Builder {
-            var copy = self
-            copy.verboseLoggingValue = verboseLogging
-            return copy
-        }
-
         /// Pins a registered configuration instead of the repository default.
         public func configID(_ configID: Int64?) -> Builder {
             var copy = self
@@ -322,7 +304,6 @@ extension SzCoreEnvironment {
             try SzCoreEnvironment(
                 instanceName: instanceNameValue,
                 settings: settingsValue,
-                verboseLogging: verboseLoggingValue,
                 configID: configIDValue
             )
         }

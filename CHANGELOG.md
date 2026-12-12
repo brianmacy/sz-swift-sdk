@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed (breaking: Senzing v5 session C API)
 
+- **No verbose flag.** `SzEnvironment_init` no longer takes a verbose
+  argument, so the SDK drops it with no shim: `SzCoreEnvironment`'s
+  `verboseLogging` initializer parameter and property and
+  `Builder.verboseLogging(_:)` are removed. `SzLogging` alone decides what
+  native logs (errors only unless the application configures it): register a
+  callback at `.trace`, or lower the default level, before the first `get...`
+  call.
+
 - **Requires Senzing v5.** The SDK binds the v5 session-handle C API
   (`libSzEnvironment.h`, `libSzSession.h`, `libSzEngine.h`,
   `libSzConfigManager.h`, and the v5 forms of `SzConfig_*`, `SzDiagnostic_*`,
@@ -66,6 +74,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   there until a v5 runtime is installable.
 
 ### Added
+
+- Tests: `SENZING_TEST_CONNECTION`, a connection template (`{path}` = the
+  repository file), runs the suite on a store that creates its own schema;
+  assertions about SQLite's own behavior run only on SQLite.
+- `tools/senzing-pkgconfig.sh` accepts a runtime without
+  `szBuildVersion.json` (Version 0).
 
 - iOS builds against a Senzing `Sz.xcframework` you provide, linked into a
   local checkout with `tools/link-ios-framework.sh`.

@@ -361,15 +361,15 @@ extension EngineTests {
             #expect(fixture.logging.getEffectiveLogLevel() == .error)
         }
 
-        @Test("test_verboseLogging delivers engine trace messages to a callback")
-        func test_verboseLogging() throws {
+        @Test("test_traceLogging: a callback at trace level receives the runtime's init trace")
+        func test_traceLogging() throws {
             let fixture = try LoggingFixture()
             let repository = try TestRepository()
             defer { repository.remove() }
             let collector = LogCollector()
             let registration = try fixture.logging.registerCallback(minLevel: .trace, collector.add)
             let environment = try SzCoreEnvironment(
-                instanceName: "logging-verbose", settings: repository.settings, verboseLogging: true)
+                instanceName: "logging-verbose", settings: repository.settings)
             _ = try environment.getEngine()
             environment.destroy()
             registration.unregister()

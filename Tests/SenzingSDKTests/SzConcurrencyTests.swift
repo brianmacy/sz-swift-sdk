@@ -135,7 +135,7 @@ extension EngineTests {
             let repository = try TestRepository()
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
-                instanceName: "reentrancy", settings: repository.settings, verboseLogging: true)
+                instanceName: "reentrancy", settings: repository.settings)
             let outcome = Mutex<String?>(nil)
             let destroyed = DispatchSemaphore(value: 0)
             // Native traces SzEnvironment_init on the calling thread, inside
@@ -172,7 +172,7 @@ extension EngineTests {
             let repository = try TestRepository()
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
-                instanceName: "destroy-inside", settings: repository.settings, verboseLogging: true)
+                instanceName: "destroy-inside", settings: repository.settings)
             let seenDuringCall = Mutex<Bool?>(nil)
             let registration = try logging.logging.registerCallback(minLevel: .trace) { record in
                 guard record.message.hasPrefix("SzEnvironment_init("), seenDuringCall.withLock({ $0 == nil }) else {

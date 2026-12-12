@@ -12,13 +12,11 @@ extension EngineTests {
             let environment = try SzCoreEnvironment.newBuilder()
                 .instanceName("  builder-test  ")
                 .settings(repository.settings)
-                .verboseLogging(false)
                 .configID(repository.defaultConfigID)
                 .build()
             defer { environment.destroy() }
             #expect(environment.instanceName == "builder-test")
             #expect(environment.settings == repository.settings)
-            #expect(!environment.verboseLogging)
             #expect(environment.configID == repository.defaultConfigID)
             #expect(try environment.getActiveConfigID() == repository.defaultConfigID)
             environment.destroy()

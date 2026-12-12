@@ -59,9 +59,11 @@ exit.
 
 ### Verbose logging
 
-`verboseLogging: true` on ``SzCoreEnvironment`` makes native log the runtime
-setup, starting with an `SzEnvironment_init(...)` message at
-``SzLogLevel/trace``; a callback registered at that level receives them.
+``SzLogging`` alone decides what native logs: the environment has no verbose
+switch. Register a callback at ``SzLogLevel/trace``, or lower the default
+level with ``SzLogging/setDefaultLogLevel(_:)``, before the first `get...`
+call to receive the runtime setup, starting with an `SzEnvironment_init(...)`
+message. Without either, native logs errors only.
 
 ### Not wrapped
 
