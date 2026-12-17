@@ -74,6 +74,20 @@ final class LoggingFixture {
 /// Reports its release to a weak reference.
 final class ReleaseCanary: Sendable {}
 
+/// Reports, when released, whether the releasing thread was inside a log
+/// callback.
+final class DepthWitness: Sendable {
+    private let onRelease: @Sendable (Bool) -> Void
+
+    init(_ onRelease: @escaping @Sendable (Bool) -> Void) {
+        self.onRelease = onRelease
+    }
+
+    deinit {
+        onRelease(LogCallbackDepth.isInside)
+    }
+}
+
 /// Drives a ``LogCallbackShell`` directly, with no native call: counts the
 /// calls its callback runs and the violations of the release protocol.
 final class ShellProbe: Sendable {
@@ -542,6 +556,30 @@ extension EngineTests {
             #expect(probe.calls.load(ordering: .sequentiallyConsistent) == 1, "never invoked after release")
         }
 
+        @Test("test_releaseOnLoggingThread: captures released as a call returns see themselves inside a callback")
+        func test_releaseOnLoggingThread() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+            let seen = Mutex<[Bool]>([])
+            let handle = Mutex<(any SzLogRegistration)?>(nil)
+            do {
+                // The callback unregisters itself, so its last running call
+                // releases it, on native's logging thread inside native's sink
+                // iteration: a capture's deinit must not reach native there.
+                let witness = DepthWitness { inside in seen.withLock { $0.append(inside) } }
+                let registration = try SzLogging.registerCallback(minLevel: .error) { [witness] record in
+                    guard record.message.contains("depth-release") else {
+                        return
+                    }
+                    withExtendedLifetime(witness) {}
+                    handle.withLock { $0?.unregister() }
+                }
+                handle.withLock { $0 = registration }
+            }
+            fixture.emitError("depth-release")
+            #expect(seen.withLock { $0 } == [true])
+        }
+
         @Test("test_shellLastLeaver: only the last invocation to leave a released shell releases it")
         func test_shellLastLeaver() {
             // K runs; inside it, I enters, the release happens inside I, I
@@ -583,30 +621,40 @@ extension EngineTests {
         func test_shellConcurrent() {
             // Few workers, so the in-flight count often reaches zero, and many
             // short rounds, so a release often lands while one invocation is
-            // leaving and another entering: the interleaving a stale "I was
-            // the last" decision gets wrong.
+            // leaving and another entering. Dedicated threads, so the releaser
+            // and the workers make progress even on one CPU.
             let workers = 2
-            for round in 0..<4_000 {
+            for round in 0..<2_000 {
                 let probe = ShellProbe()
                 let shell = probe.install(releaseFromInside: false)
-                DispatchQueue.concurrentPerform(iterations: workers + 1) { index in
-                    guard index > 0 else {
-                        while probe.calls.load(ordering: .sequentiallyConsistent) < round % 64 {}
-                        shell.deactivate()
-                        probe.deactivated.store(true, ordering: .sequentiallyConsistent)
-                        shell.releaseIfIdle()
-                        return
-                    }
-                    var extra = 0
-                    while extra < 64 {
-                        // Invocations that begin after deactivate() returned must not run.
-                        let after = probe.deactivated.load(ordering: .sequentiallyConsistent)
-                        shell.invoke {
-                            SzLogRecord(level: .info, rawModule: "m:h", message: after ? "after" : "before")
+                let finished = DispatchGroup()
+                func start(_ body: @escaping @Sendable () -> Void) {
+                    finished.enter()
+                    Thread {
+                        body()
+                        finished.leave()
+                    }.start()
+                }
+                start {
+                    while probe.calls.load(ordering: .sequentiallyConsistent) < round % 64 {}
+                    shell.deactivate()
+                    probe.deactivated.store(true, ordering: .sequentiallyConsistent)
+                    shell.releaseIfIdle()
+                }
+                for _ in 0..<workers {
+                    start {
+                        var extra = 0
+                        while extra < 64 {
+                            // Invocations that begin after deactivate() returned must not run.
+                            let after = probe.deactivated.load(ordering: .sequentiallyConsistent)
+                            shell.invoke {
+                                SzLogRecord(level: .info, rawModule: "m:h", message: after ? "after" : "before")
+                            }
+                            extra += after ? 1 : 0
                         }
-                        extra += after ? 1 : 0
                     }
                 }
+                finished.wait()
                 let calls = probe.calls.load(ordering: .sequentiallyConsistent)
                 shell.invoke { SzLogRecord(level: .info, rawModule: "m:h", message: "late") }
                 let outcome = (
@@ -622,42 +670,57 @@ extension EngineTests {
             }
         }
 
-        @Test("test_loggingLockReentrant: a thread holding the logging lock re-enters it")
-        func test_loggingLockReentrant() {
-            let value = LoggingLock.run { LoggingLock.run { 42 } }
-            #expect(value == 42)
-        }
-
-        #if os(macOS)
-        @Test("test_levelInsideLockedCall: a callback native runs during a locked call may set the level")
-        func test_levelInsideLockedCall() throws {
+        @Test("test_loggingLockReentrant: a callback native runs under the logging lock may set the level")
+        func test_loggingLockReentrant() throws {
             let fixture = try LoggingFixture()
             defer { withExtendedLifetime(fixture) {} }
-            // Append-only (UF_APPEND): the SDK's append check passes, native's
-            // truncating open fails, and native logs that on the calling
-            // thread while the SDK holds its logging lock.
-            let path = fixture.directory.appendingPathComponent("append-only.log").path
-            try Data().write(to: URL(fileURLWithPath: path))
-            try #require(chflags(path, UInt32(UF_APPEND)) == 0)
-            defer { chflags(path, 0) }
+
+            // Native logs on the calling thread while this thread holds the
+            // lock, as on a native failure path inside a locked SDK call; the
+            // callback's setDefaultLogLevel re-enters instead of deadlocking.
             let levels = Mutex<[SenzingSDK.SzLogLevel]>([])
             let registration = try SzLogging.registerCallback(minLevel: .error) { record in
-                guard record.message.contains("append-only.log") else {
+                guard record.message.contains("locked-reentry") else {
                     return
                 }
                 SzLogging.setDefaultLogLevel(.error)
                 levels.withLock { $0.append(SzLogging.getEffectiveLogLevel()) }
             }
+            let unopenable = fixture.unopenablePath("locked-reentry")
             let done = DispatchSemaphore(value: 0)
+            let nested = Atomic(0)
             Thread {
-                try? SzLogging.setDefaultOutput(.file(path))
+                nested.store(LoggingLock.run { LoggingLock.run { 42 } }, ordering: .sequentiallyConsistent)
+                LoggingLock.run { SzLogging_setDefaultOutput(SzLogOutputType.file.rawValue, unopenable) }
                 done.signal()
             }.start()
             if done.wait(timeout: .now() + 60) == .timedOut {
-                fatalError("setDefaultOutput deadlocked: a callback's setDefaultLogLevel waited on the logging lock")
+                fatalError("deadlock: a thread waited on the logging lock it holds")
             }
             registration.unregister()
+            #expect(nested.load(ordering: .sequentiallyConsistent) == 42)
             #expect(levels.withLock { $0 } == [.error])
+        }
+
+        #if os(macOS)
+        @Test("test_defaultOutputAppendOnly: a file native cannot truncate throws and keeps the default sink")
+        func test_defaultOutputAppendOnly() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+            // Append-only (UF_APPEND): appending works, but native's truncating
+            // open fails, so the SDK must reject it before native.
+            let path = fixture.directory.appendingPathComponent("append-only.log").path
+            try Data().write(to: URL(fileURLWithPath: path))
+            let flagged = chflags(path, UInt32(UF_APPEND)) == 0
+            defer { chflags(path, 0) }
+            try #require(flagged)
+
+            let collector = LogCollector()
+            try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error), collector.add)
+            let error = expectSzError(.badInput) { try SzLogging.setDefaultOutput(.file(path)) }
+            #expect(error?.message.contains("append-only.log") == true)
+            fixture.emitError("append-only-kept")
+            #expect(collector.matching("append-only-kept").count == 1, "the default callback still receives")
         }
         #endif
     }

@@ -78,7 +78,10 @@ final class LogCallbackShell: Sendable {
         }
         let left = state.subtract(Self.oneInFlight, ordering: .sequentiallyConsistent).oldValue
         if left == Self.oneInFlight | Self.deactivatedBit {
-            takeAndDrop()
+            // Still on native's logging thread, inside its sink iteration: a
+            // capture's deinit must see itself inside a callback, so it cannot
+            // make native rebuild the sink list (unregister) under that thread.
+            LogCallbackDepth.during { takeAndDrop() }
         }
     }
 
@@ -115,14 +118,15 @@ final class LogCallbackShell: Sendable {
 /// or change the sink list.
 ///
 /// Native 4.5.0 locks its registry only while adding or removing a
-/// registration; `SzLogging_setLogLevel`, `setDefaultCallback`,
-/// `setDefaultFormatter` and `setDefaultOutput` change the sink list without
-/// that lock. Serializing every such SDK call keeps two application threads
-/// from racing each other inside native. (It cannot stop native's own logging
+/// registration. `SzLogging_setDefaultCallback` and `setDefaultOutput` replace
+/// the default sink (`sinks[0]`), and `setDefaultFormatter` replaces its
+/// formatter, without that lock; `setLogLevel` reads the sink list and sets
+/// atomic levels. Serializing all of them keeps two application threads from
+/// racing each other inside native. (It cannot stop native's own logging
 /// threads from reading the list; that is the 4.5.0 usage rule.)
 ///
-/// No callback runs under it, with one exception: native may log on the
-/// calling thread during a locked call (a file it fails to open), and that
+/// No callback runs under it, with one exception: on a native failure path,
+/// native may log on the calling thread during a locked call, and that
 /// callback may call ``SzLogging/setDefaultLogLevel(_:)``. The thread already
 /// holds the lock then, so a nested ``run(_:)`` runs its body directly
 /// instead of deadlocking.

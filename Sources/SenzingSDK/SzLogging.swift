@@ -198,6 +198,10 @@ public struct SzLogRecord: Hashable, Sendable {
 
 /// A log callback. Native may call it concurrently from many threads, so it
 /// must be thread-safe and fast. Errors cannot escape it.
+///
+/// Never call ``SzLogging`` while holding a lock the callback also takes: on a
+/// native failure path, native logs on the calling thread during the call,
+/// and the callback would deadlock on that lock.
 public typealias SzLogCallback = @Sendable (SzLogRecord) -> Void
 
 /// A registered log callback, mirroring the C# `SzLogRegistration`.
@@ -208,7 +212,9 @@ public protocol SzLogRegistration: AnyObject, Sendable {
     /// Stops delivery and unregisters the callback. Idempotent.
     ///
     /// The callback, and what it captures, is released once no call to it is
-    /// running.
+    /// running: here, or on a native logging thread as the last running call
+    /// returns. Released there, a capture's `deinit` runs as if inside a log
+    /// callback (sink changes throw, and unregistration skips native).
     ///
     /// Called from inside a log callback, delivery stops at once but native
     /// unregistration is skipped (it cannot run inside a callback): native
@@ -256,9 +262,11 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 /// ## Callbacks
 ///
 /// Calls that change sinks throw ``SzErrorKind/configuration`` when made from
-/// inside a log callback. A registration unregistered or released inside a
-/// callback stops delivery at once, but native keeps it, inactive, for the
-/// process (see ``SzLogRegistration/unregister()``).
+/// inside a log callback. Never call ``SzLogging`` while holding a lock a
+/// callback also takes: on a native failure path, native logs on the calling
+/// thread during the call, which then deadlocks. A registration unregistered
+/// or released inside a callback stops delivery at once, but native keeps it,
+/// inactive, for the process (see ``SzLogRegistration/unregister()``).
 ///
 /// Native never reports when it is done with a callback, and at process exit
 /// it ignores unregistration. So the small object native holds for each

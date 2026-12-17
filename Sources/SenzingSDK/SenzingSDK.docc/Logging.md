@@ -12,7 +12,7 @@ object to create, keep alive or destroy, and no environment is needed. The
 environment uses whatever logging is configured.
 
 ```swift
-// Before the first getEngine(): register, then silence stderr.
+// Before any subsystem is initialized: register, then silence stderr.
 let registration = try SzLogging.registerCallback(minLevel: .info) { record in
     print("[\(record.level)] \(record.module): \(record.message)")
 }
@@ -57,6 +57,11 @@ concurrently from many threads, so keep it fast and thread-safe, and never
 call the engine from it. From inside a callback, calls that change sinks throw
 ``SzErrorKind/configuration``; ``SzLogging/setDefaultLogLevel(_:)`` is allowed.
 
+Never call ``SzLogging`` while holding a lock your callback also takes. On a
+native failure path, native logs on the calling thread during the
+``SzLogging`` call, so the callback would wait for the lock that thread
+already holds: a deadlock.
+
 A registration unregisters when it is released; ``SzLogRegistration/leak()``
 keeps it for the process lifetime. Registering a callback lowers the native
 level to its minimum level if needed, and the native level stays there while
@@ -64,7 +69,9 @@ the callback is registered.
 
 Once a registration is unregistered, or a default callback replaced, the
 callback and what it captures are released as soon as no call to it is
-running. Unregistered or released inside a callback, a registration stops
+running: possibly on a native logging thread, as the last running call
+returns. Released there, a capture's `deinit` runs as if inside a callback
+(sink changes throw, and unregistration skips native). Unregistered or released inside a callback, a registration stops
 delivery at once, but native cannot unregister it there: it stays registered
 natively, inactive, for the process. Native still formats each message for
 it, and it keeps the effective level lowered to its minimum level.
@@ -85,7 +92,17 @@ file or nowhere; ``SzLogging/setDefaultCallback(_:_:)`` makes a callback the
 default sink. Changing the output resets the default format to
 ``SzLogFormat/legacy``, so call ``SzLogging/setDefaultFormat(_:)`` afterwards.
 A file is created with its parent directories, truncated when opened, and
-flushed when the output is replaced and at process exit.
+flushed when the output is replaced and at process exit. The SDK opens a file
+as native will (write, create, truncate) before changing anything, so a file
+native could not open throws ``SzErrorKind/badInput`` and the default sink is
+kept.
+
+On Senzing 4.5, give a default callback the ``SzLogFormat/bare``,
+``SzLogFormat/legacy`` or ``SzLogFormat/jsonl`` format when more than one
+thread logs: native serializes nothing in the default callback's sink, and its
+``SzLogFormat/default`` formatter rewrites a cached timestamp for every
+message, so concurrent messages race inside native. Registered callbacks and
+the stderr, stdout, file and null outputs are unaffected.
 
 ### Verbose logging
 

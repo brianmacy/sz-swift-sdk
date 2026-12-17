@@ -64,7 +64,8 @@ Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-p
   accessor. Native `user_data` is a permanent `LogCallbackShell` (retained
   once, never released: native 4.5 never says it is done with it); only its
   callback is released, once inactive and idle (`Internal/LogCallbackShell.swift`
-  proves exactly-once). Native logging calls that touch sinks or the level run
+  proves exactly-once; a release on the invoke path stays inside
+  `LogCallbackDepth`). Native logging calls that touch sinks or the level run
   under `LoggingLock` (re-entrant on the holding thread); never run user code
   under it. Sink changes inside a callback throw `.configuration`. Logging
   tests change state only while no engine is initialized and restore

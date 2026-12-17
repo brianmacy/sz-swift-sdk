@@ -34,7 +34,7 @@ func run() throws {
     )
     defer { environment.destroy() }
 
-    // (1) + (2): before the first getEngine().
+    // (1) + (2): before any subsystem is initialized (here, the first getEngine()).
     let stats = Mutex(LogStats())
     let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
         stats.withLock { stats in

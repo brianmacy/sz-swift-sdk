@@ -57,6 +57,14 @@ extension SzLogging {
     /// ``setDefaultOutput(_:)``, stops receiving messages and is released once
     /// no call to it is running.
     ///
+    /// On Senzing 4.5, give a default callback the ``SzLogFormat/bare``,
+    /// ``SzLogFormat/legacy`` or ``SzLogFormat/jsonl`` format when more than
+    /// one thread logs. Native serializes nothing in the default callback's
+    /// sink, and its ``SzLogFormat/default`` formatter rewrites a cached
+    /// timestamp for every message, so concurrent messages race inside
+    /// native. Registered callbacks and the stderr, stdout, file and null
+    /// outputs are unaffected.
+    ///
     /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultCallback(
         _ options: SzLogCallbackOptions,
@@ -80,14 +88,13 @@ extension SzLogging {
     ///
     /// Native resets the default format to ``SzLogFormat/legacy`` when the
     /// output changes, so call ``setDefaultFormat(_:)`` afterwards. A file is
-    /// flushed when the output is replaced and at process exit. A default
-    /// callback this replaces stops receiving messages. Should native still
-    /// fail to open a file the SDK checked, it logs an error and keeps its
-    /// previous output.
+    /// truncated, as native opens it, and flushed when the output is replaced
+    /// and at process exit. A default callback this replaces stops receiving
+    /// messages.
     ///
     /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
-    ///   cannot be opened for appending; ``SzErrorKind/configuration`` inside
-    ///   a log callback.
+    ///   cannot be opened for writing with truncation, before the default
+    ///   output changes; ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultOutput")
         let path = try output.path.map { (path) throws(SzError) in try writableLogFile(path) }
@@ -100,6 +107,10 @@ extension SzLogging {
 
     /// Sets how the default sink formats messages
     /// (`SzLogging_setDefaultFormatter`).
+    ///
+    /// On Senzing 4.5, avoid ``SzLogFormat/default`` while a default callback
+    /// is the default sink and more than one thread logs (see
+    /// ``setDefaultCallback(_:_:)``).
     ///
     /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
@@ -125,17 +136,20 @@ extension SzLogging {
     }
 
     /// Validates a log file path: creates its parent directories and opens it
-    /// for appending, so an unusable path is reported instead of native
-    /// silently dropping output.
+    /// as native will (write, create, truncate), so an unusable path is
+    /// reported before the default output changes. Native would only log the
+    /// failure and keep its previous output, after the SDK had retired a
+    /// default callback.
     static func writableLogFile(_ path: String) throws(SzError) -> String {
         if path.isEmpty || path.contains("\0") {
             throw SzError(.badInput, message: "Log file path must be non-empty and contain no NUL: \"\(path)\"")
         }
         let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        guard let file = fopen(path, "a") else {
+        // Native truncates the file when it opens it, so this does too.
+        guard let file = fopen(path, "w") else {
             let reason = String(cString: strerror(errno))
-            throw SzError(.badInput, message: "Cannot open log file \"\(path)\" for appending: \(reason)")
+            throw SzError(.badInput, message: "Cannot open log file \"\(path)\" for writing: \(reason)")
         }
         fclose(file)
         return path
