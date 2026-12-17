@@ -87,7 +87,7 @@ includedir=/opt/senzing/er/sdk/c
 
 Name: senzing
 Description: Senzing SDK runtime (C API and libSz)
-Version: 4.5.0
+Version: 5.0.0
 Cflags: -I${includedir}
 Libs: -L${libdir} -lSz
 ```
@@ -221,8 +221,10 @@ let results = try await engine.searchByAttributes(query, as: SzSearchResponse.se
 callback or redirects its default output. It is a static interface over
 process-wide native logging: no environment is needed, and there is no logging
 lifetime to manage or ordering with the environment, which uses whatever is
-configured. Register before the first `getEngine()` to also capture the
-runtime's setup messages:
+configured. Every call is safe at any time, including from inside a callback,
+and native releases each callback once nothing can invoke it. Each record
+carries its timestamp, thread id and session. Register before the first
+`getEngine()` to also capture the runtime's setup messages:
 
 ```swift
 let registration = try SzLogging.registerCallback(minLevel: .warn) { record in

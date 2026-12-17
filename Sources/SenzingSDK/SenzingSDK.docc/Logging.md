@@ -22,7 +22,7 @@ try SzLogging.setDefaultOutput(.null)
 
 let environment = try SzCoreEnvironment(instanceName: "my-app", settings: settings)
 let engine = try environment.getEngine()
-// ... use the engine; setDefaultLogLevel(_:) is safe at any time ...
+// ... use the engine; every SzLogging call is safe at any time ...
 
 environment.destroy()
 registration.unregister()  // before or after destroy(): either order works
@@ -33,31 +33,49 @@ try SzLogging.setDefaultOutput(.stderr)
 
 Every logging call is safe at any time, from any thread: before any
 environment exists, while one is initialized and other threads are logging,
-and after it is destroyed.
+after it is destroyed, and from inside a log callback.
 
 ### Callbacks
 
 A callback receives an ``SzLogRecord``: the ``SzLogLevel``, the native module
-and thread hash, and the message in the registration's ``SzLogFormat``
-(``SzLogFormat/bare`` unless the options say otherwise). Native may call it
-concurrently from many threads, so keep it fast and thread-safe, and never
-call the engine from it. From inside a callback, calls that change sinks throw
-``SzErrorKind/configuration``, and ``SzLogRegistration/unregister()`` stops
-delivery without unregistering natively.
+and thread hash, the message in the registration's ``SzLogFormat``
+(``SzLogFormat/bare`` unless the options say otherwise), the UTC timestamp,
+the OS thread id, and the session the message was logged for (`nil` for a
+process-level message). Native may call it concurrently from many threads, so
+keep it fast and thread-safe, and never call the engine from it, or destroy
+the environment.
 
-A registration unregisters when it is released; ``SzLogRegistration/leak()``
-keeps it for the process lifetime. Registering a callback lowers the native
-level to its minimum level if needed, and the native level stays there while
-the callback is registered.
+``SzLogging/registerCallback(_:_:)`` hears every thread;
+``SzLogging/registerThreadLocalCallback(_:_:)`` hears only the calling OS
+thread (unregister it before that thread exits), and
+``SzLogging/captureThreadLogs(_:)`` collects that thread's records until
+``SzLogCapture/finish()``. ``SzLogRegistration/setLevel(_:)`` changes one
+registration's level in place. Registering a callback lowers the native level
+to its minimum level if needed, and the native level stays there while the
+callback is registered.
+
+Native owns the end of every callback's life and releases the closure (and
+what it captured) exactly once, after the registration is removed and no
+invocation of it is in flight. A registration unregisters when it is
+released or on ``SzLogRegistration/unregister()``: outside any callback the
+closure is gone when that returns; inside a callback (its own or another's)
+delivery stops at once and native releases the closure when the last
+invocation in flight returns. ``SzLogRegistration/leak()`` keeps a callback
+for the process lifetime.
 
 ### The default sink
 
 ``SzLogging/setDefaultOutput(_:)`` sends the default sink to stderr, stdout, a
-file or nowhere; ``SzLogging/setDefaultCallback(_:_:)`` makes a callback the
-default sink. Changing the output keeps the default level and format. A file
-is created with its parent directories, truncated when opened, and flushed
-when the output is replaced, when the environment is destroyed, and at process
-exit.
+file (``SzLogOutput/file(_:)`` truncates, ``SzLogOutput/appendFile(_:)``
+appends) or nowhere; ``SzLogging/setDefaultCallback(_:_:)`` makes a callback
+the default sink, at its level and format in one call, and native releases a
+replaced default callback. ``SzLogging/getDefaultOutput()``,
+``SzLogging/getDefaultFormat()`` and ``SzLogging/getDefaultLogLevel()`` read
+the default sink back. Changing the output keeps the default level and
+format. Native creates a file with its parent directories, refuses one it
+cannot open (``SzErrorKind/badInput``, keeping the previous output), and
+flushes it when the output is replaced, when the environment is destroyed,
+and at process exit.
 
 ### Verbose logging
 
@@ -67,17 +85,13 @@ level with ``SzLogging/setDefaultLogLevel(_:)``, before the first `get...`
 call to receive the runtime setup, starting with an `SzEnvironment_init(...)`
 message. Without either, native logs errors only.
 
-### Not wrapped
-
-The v5 `SzLogging_registerCallbackEx` family (thread-local registrations,
-per-registration levels, the session name on each record) is not wrapped yet.
-
 ## Topics
 
 ### Controls
 
 - ``SzLogging``
 - ``SzLogRegistration``
+- ``SzLogCapture``
 
 ### Values
 

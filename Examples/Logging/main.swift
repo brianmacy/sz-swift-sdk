@@ -40,12 +40,14 @@ func run() throws {
         stats.withLock { stats in
             stats.byLevel[record.level, default: 0] += 1
             if stats.firstMessages.count < 3 {
-                stats.firstMessages.append("[\(record.level)] \(record.module): \(record.message.prefix(100))")
+                let session = record.session.map { " (\($0))" } ?? ""
+                stats.firstMessages.append(
+                    "[\(record.level)] \(record.module)\(session): \(record.message.prefix(100))")
             }
         }
     }
     try SzLogging.setDefaultOutput(.null)
-    print("Effective log level with a TRACE callback: \(SzLogging.getEffectiveLogLevel())")
+    print("Effective log level with a TRACE callback: \(try SzLogging.getEffectiveLogLevel())")
 
     // (3): initialization and engine calls reach the callback.
     let engine = try environment.getEngine()
@@ -54,7 +56,7 @@ func run() throws {
         recordID: "LOG1",
         recordDefinition: #"{"NAME_FULL":"Robert Smith","PHONE_NUMBER":"702-919-1300"}"#
     )
-    SzLogging.setDefaultLogLevel(.warn)
+    try SzLogging.setDefaultLogLevel(.warn)
     try engine.addRecord(
         dataSourceCode: "CUSTOMERS",
         recordID: "LOG2",
@@ -65,7 +67,7 @@ func run() throws {
     environment.destroy()
     registration.unregister()
     try SzLogging.setDefaultOutput(.stderr)
-    SzLogging.setDefaultLogLevel(.error)
+    try SzLogging.setDefaultLogLevel(.error)
 
     let result = stats.withLock { $0 }
     let total = result.byLevel.values.reduce(0, +)

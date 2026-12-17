@@ -114,24 +114,28 @@ there is no `getLogging()` and no logging instance.
 
 | C++ SDK | Swift | C API |
 |---|---|---|
-| `RegisterCallback(options, callback)` | `SzLogging.registerCallback(_:_:)`, `registerCallback(minLevel:_:)` | `SzLogging_registerCallbackWithFormat` |
-| `SetDefaultCallback(options, callback)` | `setDefaultCallback(_:_:)` | `SzLogging_setDefaultCallback` (+ `SzLogging_setDefaultFormatter`) |
-| `SetDefaultOutput(output)` | `setDefaultOutput(_:)` | `SzLogging_setDefaultOutput` |
-| `SetDefaultFormat(format)` | `setDefaultFormat(_:)` | `SzLogging_setDefaultFormatter` |
-| `SetDefaultLogLevel(level)` | `setDefaultLogLevel(_:)` | `SzLogging_setLogLevel` |
+| `RegisterCallback(options, callback)` | `SzLogging.registerCallback(_:_:)`, `registerCallback(minLevel:_:)` | `SzLogging_registerCallbackEx` (`SZ_LOG_SCOPE_PROCESS`, release hook) |
+| `RegisterThreadLocalCallback(options, callback)` | `registerThreadLocalCallback(_:_:)` | `SzLogging_registerCallbackEx` (`SZ_LOG_SCOPE_THREAD`, release hook) |
+| `CaptureThreadLogs(options)` / `SzLogCapture::Finish()` | `captureThreadLogs(_:)` / `SzLogCapture.finish()` | `SzLogging_registerCallbackEx` (`SZ_LOG_SCOPE_THREAD`) |
+| `SetDefaultCallback(options, callback)` | `setDefaultCallback(_:_:)` | `SzLogging_setDefaultCallbackEx` (release hook) |
+| `SetDefaultOutput(output)` / `GetDefaultOutput()` | `setDefaultOutput(_:)` / `getDefaultOutput()` | `SzLogging_setDefaultOutput` / `SzLogging_getDefaultOutput` |
+| `SetDefaultFormat(format)` / `GetDefaultFormat()` | `setDefaultFormat(_:)` / `getDefaultFormat()` | `SzLogging_setDefaultFormatter` / `SzLogging_getDefaultFormatter` |
+| `SetDefaultLogLevel(level)` / `GetDefaultLogLevel()` | `setDefaultLogLevel(_:)` / `getDefaultLogLevel()` | `SzLogging_setLogLevel` / `SzLogging_getDefaultLogLevel` |
 | `GetEffectiveLogLevel()` | `getEffectiveLogLevel()` | `SzLogging_getLogLevel` |
+| `SzLogRegistration::SetLevel(level)` / `Level()` | `setLevel(_:)` / `getLevel()` | `SzLogging_setCallbackLevel` / `SzLogging_getCallbackLevel` |
 | `SzLogRegistration::Unregister()` / `Leak()` | `unregister()` / `leak()`; released = unregistered | `SzLogging_unregisterCallback` |
 | `SzLogLevel`, `SzLogFormat`, `SzLogOutputType` | enums of the same names; `init(parsing:)`, `description` | |
-| `SzLogOutput::Stderr()` ... `File(path)` | `SzLogOutput.stderr` ... `.file(path)` | |
+| `SzLogOutput::Stderr()` ... `File(path)`, `AppendFile(path)`, `Callback()` | `SzLogOutput.stderr` ... `.file(path)`, `.appendFile(path)`, `.callback` | |
 | `SzLogCallbackOptions(minLevel).WithFormat(f)` | `SzLogCallbackOptions(minLevel:format:)`, `withFormat(_:)` | |
-| `SzLogRecord` / `SzLogEntry` | `SzLogRecord` (an owned value) | |
+| `SzLogRecord` / `SzLogEntry` | `SzLogRecord` (an owned value, with `timestamp`, `threadID` and `session`) | `SzLogRecord` |
 
-Not wrapped yet: `SzLogging_registerCallbackEx` / `setDefaultCallbackEx`
-(record delivery with the session name, native release of `user_data`),
-`SzLogging_registerThreadLocalCallback`, `setCallbackLevel` /
-`getCallbackLevel` and the default-output getters; and
-`SzLogging_registerCallback` (the legacy-format form of
-`registerCallbackWithFormat`).
+Every status and getter return is checked except unregister's (ignored: -1 is
+impossible for a live handle, and on -3 native keeps the registration and leaks
+the closure): -1 and -2 throw `.badInput`, -3 (process exit in progress)
+`.unrecoverable`. Not wrapped:
+`SzLogging_registerCallback`, `registerCallbackWithFormat`,
+`registerThreadLocalCallback` and `setDefaultCallback`, the non-Ex forms with
+no release hook.
 
 ## C API coverage
 
