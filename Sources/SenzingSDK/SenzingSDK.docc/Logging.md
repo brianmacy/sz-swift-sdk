@@ -29,12 +29,24 @@ try SzLogging.setDefaultOutput(.stderr)
 
 ### When to change logging
 
-Native applies sinks to its loggers as they are created, without
-synchronizing with threads that are logging. Register and unregister callbacks
-(releasing an ``SzLogRegistration`` unregisters it), and change the default
-callback, output or format, only before the first subsystem is initialized or
-after the environment is destroyed. ``SzLogging/setDefaultLogLevel(_:)`` and
-``SzLogging/getEffectiveLogLevel()`` are safe at any time.
+Native rebuilds its sink list without locking it against threads that are
+logging. Register and unregister callbacks (releasing an
+``SzLogRegistration`` unregisters it), and change the default callback, output
+or format, only before the first subsystem is initialized or after the
+environment is destroyed. The first initialization is the first call that
+initializes any subsystem: ``SzEnvironment/getEngine()``,
+``SzEnvironment/getDiagnostic()``, ``SzEnvironment/getConfigManager()``,
+``SzEnvironment/getProduct()``, or ``SzEnvironment/getActiveConfigID()``
+(which initializes the engine).
+
+Breaking this rule is undefined behavior inside native. The SDK keeps its own
+memory valid, never freeing anything native can still call, but it cannot
+make native safe.
+
+``SzLogging/setDefaultLogLevel(_:)`` and ``SzLogging/getEffectiveLogLevel()``
+are safe at any time, while logging threads run. The SDK serializes its native
+logging calls under one process-wide lock, so a level change never races
+another SDK logging call.
 
 ### Callbacks
 
@@ -43,13 +55,28 @@ and thread hash, and the message in the registration's ``SzLogFormat``
 (``SzLogFormat/bare`` unless the options say otherwise). Native may call it
 concurrently from many threads, so keep it fast and thread-safe, and never
 call the engine from it. From inside a callback, calls that change sinks throw
-``SzErrorKind/configuration``, and ``SzLogRegistration/unregister()`` stops
-delivery without unregistering natively.
+``SzErrorKind/configuration``; ``SzLogging/setDefaultLogLevel(_:)`` is allowed.
 
 A registration unregisters when it is released; ``SzLogRegistration/leak()``
 keeps it for the process lifetime. Registering a callback lowers the native
 level to its minimum level if needed, and the native level stays there while
 the callback is registered.
+
+Once a registration is unregistered, or a default callback replaced, the
+callback and what it captures are released as soon as no call to it is
+running. Unregistered or released inside a callback, a registration stops
+delivery at once, but native cannot unregister it there: it stays registered
+natively, inactive, for the process. Native still formats each message for
+it, and it keeps the effective level lowered to its minimum level.
+
+### Memory native holds
+
+Native never reports when it is done with a callback's `user_data`, and at
+process exit it ignores unregistration, so native can still call through a
+`user_data` after its registration is released (for example, from a thread
+still logging when `main` returns); the SDK drops such messages. The small
+object native holds for each callback is therefore intentionally never freed;
+only the callback and its captures are released.
 
 ### The default sink
 

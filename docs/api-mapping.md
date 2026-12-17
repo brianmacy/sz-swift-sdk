@@ -126,6 +126,14 @@ there is no environment accessor and no logging instance.
 | `SzLogCallbackOptions(minLevel).WithFormat(f)` | `SzLogCallbackOptions(minLevel:format:)`, `withFormat(_:)` | |
 | `SzLogRecord` / `SzLogEntry` | `SzLogRecord` (an owned value) | |
 
+Each callback's native `user_data` is a small object the SDK never frees:
+native 4.5 does not report when it is done with it and ignores
+unregistration at process exit. The callback itself is released once
+unregistered (or replaced, for the default callback) and idle. The SDK
+serializes its sink-changing calls and `SzLogging_setLogLevel` under one
+process-wide lock, since native changes its sink list unlocked outside
+registration.
+
 Not wrapped: `SzLogging_registerThreadLocalCallback` (the 4.5 runtime accepts
 the registration but delivers no messages) and `SzLogging_registerCallback`
 (the legacy-format form of `registerCallbackWithFormat`).
