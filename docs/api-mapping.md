@@ -129,8 +129,10 @@ there is no `getLogging()` and no logging instance.
 | `SzLogCallbackOptions(minLevel).WithFormat(f)` | `SzLogCallbackOptions(minLevel:format:)`, `withFormat(_:)` | |
 | `SzLogRecord` / `SzLogEntry` | `SzLogRecord` (an owned value, with `timestamp`, `threadID` and `session`) | `SzLogRecord` |
 
-Every status and getter return is checked: -1 and -2 throw `.badInput`, -3
-(process exit in progress) `.unrecoverable`. Not wrapped:
+Every status and getter return is checked except unregister's (ignored: -1 is
+impossible for a live handle, and on -3 native keeps the registration and leaks
+the closure): -1 and -2 throw `.badInput`, -3 (process exit in progress)
+`.unrecoverable`. Not wrapped:
 `SzLogging_registerCallback`, `registerCallbackWithFormat`,
 `registerThreadLocalCallback` and `setDefaultCallback`, the non-Ex forms with
 no release hook.

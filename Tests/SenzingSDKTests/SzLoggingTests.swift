@@ -33,7 +33,8 @@ final class LogCollector: Sendable {
 /// `libSzLogging` (no mocks).
 ///
 /// Logging is process-global, so the default output is silenced on entry and
-/// the native defaults (stderr, legacy format, ERROR) are restored on exit.
+/// stderr, the legacy format and ERROR (what initialization applies) are
+/// restored on exit.
 final class LoggingFixture {
     let directory: URL
     /// A regular file: any path beneath it cannot be opened.

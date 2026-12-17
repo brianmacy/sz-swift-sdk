@@ -67,7 +67,10 @@ public enum SzLogFormat: Int32, CaseIterable, Sendable, CustomStringConvertible 
     case jsonl = 1
     /// `SZ_LOG_FORMAT_BARE`: the message only, no metadata.
     case bare = 2
-    /// `SZ_LOG_FORMAT_DEFAULT`: the raw payload, unformatted.
+    /// `SZ_LOG_FORMAT_DEFAULT`: for the default sink, spdlog's default pattern
+    /// `[YYYY-MM-DD HH:MM:SS.mmm] [module] [level] msg` in local time (native's
+    /// format before the first initialization); for a registered callback,
+    /// the message only, as ``bare``.
     case `default` = 3
 
     /// Parses a format name, mirroring C# `ParseSzLogFormat`.
@@ -253,9 +256,11 @@ public protocol SzLogRegistration: AnyObject, Sendable {
     ///
     /// Outside any log callback, native waits for invocations in flight on
     /// other threads, and the closure has been released when this returns.
-    /// Inside a log callback (its own or another's), delivery stops at once and
-    /// this returns without waiting; native releases the closure when the last
-    /// invocation in flight returns.
+    /// Inside a log callback (its own or another's), or inside a release hook
+    /// (a released closure that held another registration or a capture), new
+    /// deliveries stop and this returns without waiting: invocations already
+    /// running on other threads may finish, and native releases the closure
+    /// when the last of them returns.
     func unregister()
 
     /// Keeps the callback registered for the process lifetime, even after
@@ -281,7 +286,9 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 /// ``SzLogging/captureThreadLogs(_:)``.
 ///
 /// It is one thread-local registration whose callback owns the buffer. Work
-/// the engine does on its own threads is not captured. Releasing it without
+/// the engine does on its own threads is not captured, nor are calls made
+/// through ``SzAsyncEngine`` (its own worker threads) or after an `await` that
+/// resumed on another OS thread. Releasing it without
 /// ``finish()`` ends the capture.
 public final class SzLogCapture: Sendable {
     private let registration: any SzLogRegistration

@@ -56,7 +56,9 @@ extension SzLogging {
     /// Registers a callback for messages logged on the calling OS thread only
     /// (`SzLogging_registerCallbackEx`, thread scope).
     ///
-    /// Work the engine does on its own threads is not delivered. The
+    /// Work the engine does on its own threads is not delivered, nor are calls
+    /// made through ``SzAsyncEngine`` (its own worker threads) or after an
+    /// `await` that resumed on another OS thread. The
     /// registration stays registered after its thread exits, and OS thread ids
     /// can be reused, so unregister it before the thread exits. While it lives,
     /// native lowers the effective level process-wide to `options.minLevel` if
@@ -88,7 +90,9 @@ extension SzLogging {
     ///
     /// There is no handle: the callback stays until ``setDefaultOutput(_:)`` or
     /// another `setDefaultCallback` replaces it; native then releases the
-    /// replaced closure.
+    /// replaced closure. Sets the default level and format too, and marks
+    /// native logging as user-configured: from then on environment
+    /// initialization no longer changes the default level or format.
     ///
     /// - Throws: ``SzErrorKind/unrecoverable`` during process exit.
     public static func setDefaultCallback(
@@ -129,7 +133,8 @@ extension SzLogging {
     }
 
     /// The current default sink (`SzLogging_getDefaultOutput`), including a
-    /// file's path and mode.
+    /// file's path and mode. The path is decoded as UTF-8: a non-UTF-8 path
+    /// set by another component in the process is not returned byte for byte.
     ///
     /// - Throws: ``SzErrorKind/unrecoverable`` during process exit.
     public static func getDefaultOutput() throws(SzError) -> SzLogOutput {
@@ -148,7 +153,9 @@ extension SzLogging {
 
     /// Sets how the default sink formats messages
     /// (`SzLogging_setDefaultFormatter`). Registered callbacks keep their own
-    /// format, and ``setDefaultOutput(_:)`` keeps this one.
+    /// format, and ``setDefaultOutput(_:)`` keeps this one. Marks native
+    /// logging as user-configured: from then on environment initialization no
+    /// longer changes the default level or format.
     ///
     /// - Throws: ``SzErrorKind/unrecoverable`` during process exit.
     public static func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
@@ -163,15 +170,17 @@ extension SzLogging {
     }
 
     /// Sets the default sink's level (`SzLogging_setLogLevel`). Registered
-    /// callbacks keep their own levels.
+    /// callbacks keep their own levels. Marks native logging as
+    /// user-configured: from then on environment initialization no longer
+    /// changes the default level or format.
     ///
     /// - Throws: ``SzErrorKind/unrecoverable`` during process exit.
     public static func setDefaultLogLevel(_ level: SzLogLevel) throws(SzError) {
         try check(SzLogging_setLogLevel(level.rawValue), "SzLogging_setLogLevel")
     }
 
-    /// The default sink's level, exactly what ``setDefaultLogLevel(_:)`` set
-    /// (`SzLogging_getDefaultLogLevel`).
+    /// The default sink's level, exactly what ``setDefaultLogLevel(_:)`` or
+    /// ``setDefaultCallback(_:_:)`` last set (`SzLogging_getDefaultLogLevel`).
     ///
     /// - Throws: ``SzErrorKind/unrecoverable`` during process exit.
     public static func getDefaultLogLevel() throws(SzError) -> SzLogLevel {
@@ -281,8 +290,9 @@ extension SzLogging {
 /// one reference and releases it through ``logRelease``.
 final class LogCallbackSlot: Sendable {
     let callback: SzLogCallback
-    /// Cleared when the registration is unregistered, so the callback is not
-    /// called again, even by an invocation native had already started.
+    /// Cleared when the registration is unregistered, so an invocation that
+    /// has not yet reached the check does not call the callback; one already
+    /// past it may still run until it returns.
     let active = Atomic(true)
 
     init(_ callback: @escaping SzLogCallback) {
