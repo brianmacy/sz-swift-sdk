@@ -71,6 +71,85 @@ final class LoggingFixture {
     }
 }
 
+/// Reports its release to a weak reference.
+final class ReleaseCanary: Sendable {}
+
+/// Reports, when released, whether the releasing thread was inside a log
+/// callback.
+final class DepthWitness: Sendable {
+    private let onRelease: @Sendable (Bool) -> Void
+
+    init(_ onRelease: @escaping @Sendable (Bool) -> Void) {
+        self.onRelease = onRelease
+    }
+
+    deinit {
+        onRelease(LogCallbackDepth.isInside)
+    }
+}
+
+/// Drives a ``LogCallbackShell`` directly, with no native call: counts the
+/// calls its callback runs and the violations of the release protocol.
+final class ShellProbe: Sendable {
+    let running = Atomic(0)
+    let calls = Atomic(0)
+    let releases = Atomic(0)
+    let violations = Atomic(0)
+    let deactivated = Atomic(false)
+    private let shell = Mutex<LogCallbackShell?>(nil)
+
+    /// Counts the callback's release, which must happen while no call runs.
+    private final class Witness: Sendable {
+        let probe: ShellProbe
+
+        init(_ probe: ShellProbe) {
+            self.probe = probe
+        }
+
+        deinit {
+            probe.releases.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            if probe.running.load(ordering: .sequentiallyConsistent) != 0 {
+                probe.violations.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            }
+        }
+    }
+
+    /// A shell whose callback flags any call that starts after deactivation
+    /// or runs after the release; with `releaseFromInside`, the callback
+    /// deactivates and releases its own shell, as an unregistration inside a
+    /// callback does.
+    func install(releaseFromInside: Bool = true) -> LogCallbackShell {
+        let witness = Witness(self)
+        let shell = LogCallbackShell.permanent { [witness] record in
+            let probe = witness.probe
+            probe.running.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            probe.calls.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            let current = probe.shell.withLock { $0 }
+            if record.message == "after" || current?.isReleased != false {
+                probe.violations.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            }
+            // Stay running a little, then check again: a release while this
+            // call runs shows here (the call's own copy keeps the witness).
+            for _ in 0..<32 {
+                _ = probe.deactivated.load(ordering: .sequentiallyConsistent)
+            }
+            if current?.isReleased != false {
+                probe.violations.wrappingAdd(1, ordering: .sequentiallyConsistent)
+            }
+            if releaseFromInside, let current {
+                current.deactivate()
+                current.releaseIfIdle()
+                if current.isReleased {
+                    probe.violations.wrappingAdd(1, ordering: .sequentiallyConsistent)
+                }
+            }
+            probe.running.wrappingSubtract(1, ordering: .sequentiallyConsistent)
+        }
+        self.shell.withLock { $0 = shell }
+        return shell
+    }
+}
+
 extension EngineTests {
     @Suite("SzLogging")
     struct SzLoggingTests {
@@ -394,8 +473,8 @@ extension EngineTests {
         @Test("test_nativeBoundary drops invalid deliveries and refused registrations")
         func test_nativeBoundary() throws {
             let collector = LogCollector()
-            let slot = LogCallbackSlot(collector.add)
-            let userData = Unmanaged.passUnretained(slot).toOpaque()
+            let shell = LogCallbackShell.permanent(collector.add)
+            let userData = shell.userData
             "m:h".withCString { module in
                 "boundary".withCString { message in
                     logTrampoline(SzLogLevel.info.rawValue, nil, message, userData)
@@ -405,18 +484,244 @@ extension EngineTests {
                     logTrampoline(99, module, message, userData)
                     logTrampoline(-1, module, message, userData)
                     logTrampoline(SzLogLevel.info.rawValue, module, message, userData)
-                    slot.active.store(false, ordering: .releasing)
+                    shell.deactivate()
+                    logTrampoline(SzLogLevel.info.rawValue, module, message, userData)
+                    shell.releaseIfIdle()
+                    // The shell is permanent: native may still call it.
                     logTrampoline(SzLogLevel.info.rawValue, module, message, userData)
                 }
             }
             #expect(collector.records == [SzLogRecord(level: .info, rawModule: "m:h", message: "boundary")])
+            #expect(shell.isReleased && !shell.isActive)
 
-            // A refused registration releases the native user_data reference.
-            let refused = LogCallbackSlot { _ in }
-            _ = Unmanaged.passRetained(refused)
-            let error = expectSzError(.unrecoverable) { _ = try SzCoreLogRegistration.adopt(nil, slot: refused) }
+            // A refused registration releases its callback at once.
+            let canary = ReleaseCanary()
+            let refused = LogCallbackShell.permanent { [canary] _ in _ = canary }
+            let error = expectSzError(.unrecoverable) { _ = try SzCoreLogRegistration.adopt(nil, shell: refused) }
             #expect(error?.message.contains("refused") == true)
-            withExtendedLifetime(refused) {}  // an over-release would crash here
+            #expect(refused.isReleased && !refused.isActive)
         }
+
+        @Test("test_releaseCaptures: unregistering or replacing a callback releases what it captures")
+        func test_releaseCaptures() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+            weak var unregistered: ReleaseCanary?
+            weak var scoped: ReleaseCanary?
+            weak var firstDefault: ReleaseCanary?
+            weak var secondDefault: ReleaseCanary?
+            let registration: any SzLogRegistration
+            do {
+                let canary = ReleaseCanary()
+                unregistered = canary
+                registration = try SzLogging.registerCallback(minLevel: .error) { [canary] _ in _ = canary }
+            }
+            #expect(unregistered != nil, "kept while registered")
+            registration.unregister()
+            #expect(unregistered == nil)
+
+            do {
+                let canary = ReleaseCanary()
+                scoped = canary
+                let released = try SzLogging.registerCallback(minLevel: .error) { [canary] _ in _ = canary }
+                withExtendedLifetime(released) {}
+            }
+            #expect(scoped == nil, "released registration")
+
+            do {
+                let first = ReleaseCanary()
+                let second = ReleaseCanary()
+                firstDefault = first
+                secondDefault = second
+                try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error)) { [first] _ in _ = first }
+                try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error)) { [second] _ in _ = second }
+            }
+            #expect(firstDefault == nil, "replaced by another default callback")
+            #expect(secondDefault != nil, "the current default callback is kept")
+            try SzLogging.setDefaultOutput(.null)
+            #expect(secondDefault == nil, "replaced by an output")
+        }
+
+        @Test("test_shellInsideCallback: released inside its own call, the callback goes when that call returns")
+        func test_shellInsideCallback() {
+            let probe = ShellProbe()
+            let shell = probe.install()
+            shell.invoke {
+                SzLogRecord(level: .info, rawModule: "m:h", message: "self")
+            }
+            #expect(probe.calls.load(ordering: .sequentiallyConsistent) == 1)
+            #expect(probe.releases.load(ordering: .sequentiallyConsistent) == 1, "released once its call returned")
+            #expect(probe.violations.load(ordering: .sequentiallyConsistent) == 0)
+            shell.invoke { SzLogRecord(level: .info, rawModule: "m:h", message: "late") }
+            #expect(probe.calls.load(ordering: .sequentiallyConsistent) == 1, "never invoked after release")
+        }
+
+        @Test("test_releaseOnLoggingThread: captures released as a call returns see themselves inside a callback")
+        func test_releaseOnLoggingThread() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+            let seen = Mutex<[Bool]>([])
+            let handle = Mutex<(any SzLogRegistration)?>(nil)
+            do {
+                // The callback unregisters itself, so its last running call
+                // releases it, on native's logging thread inside native's sink
+                // iteration: a capture's deinit must not reach native there.
+                let witness = DepthWitness { inside in seen.withLock { $0.append(inside) } }
+                let registration = try SzLogging.registerCallback(minLevel: .error) { [witness] record in
+                    guard record.message.contains("depth-release") else {
+                        return
+                    }
+                    withExtendedLifetime(witness) {}
+                    handle.withLock { $0?.unregister() }
+                }
+                handle.withLock { $0 = registration }
+            }
+            fixture.emitError("depth-release")
+            #expect(seen.withLock { $0 } == [true])
+        }
+
+        @Test("test_shellLastLeaver: only the last invocation to leave a released shell releases it")
+        func test_shellLastLeaver() {
+            // K runs; inside it, I enters, the release happens inside I, I
+            // leaves, and J enters and leaves after the release. None of them
+            // may release the callback while K still runs; K's leaving does.
+            let box = Mutex<LogCallbackShell?>(nil)
+            let steps = Mutex<[String]>([])
+            @Sendable func record(_ message: String) -> SzLogRecord {
+                SzLogRecord(level: .info, rawModule: "m:h", message: message)
+            }
+            let shell = LogCallbackShell.permanent { incoming in
+                guard let shell = box.withLock({ $0 }) else {
+                    return
+                }
+                switch incoming.message {
+                case "K":
+                    shell.invoke { record("I") }
+                    steps.withLock { $0.append("after I: released \(shell.isReleased)") }
+                    shell.invoke { record("J") }
+                    steps.withLock { $0.append("after J: released \(shell.isReleased)") }
+                case "I":
+                    shell.deactivate()
+                    shell.releaseIfIdle()
+                    steps.withLock { $0.append("I released it: released \(shell.isReleased)") }
+                default:
+                    steps.withLock { $0.append("ran \(incoming.message) after the release") }
+                }
+            }
+            box.withLock { $0 = shell }
+            shell.invoke { record("K") }
+            #expect(
+                steps.withLock { $0 } == [
+                    "I released it: released false", "after I: released false", "after J: released false",
+                ])
+            #expect(shell.isReleased && !shell.isActive, "released when K left")
+        }
+
+        @Test("test_shellConcurrent: threads invoke while one releases; one release, never while running")
+        func test_shellConcurrent() {
+            // Few workers, so the in-flight count often reaches zero, and many
+            // short rounds, so a release often lands while one invocation is
+            // leaving and another entering. Dedicated threads, so the releaser
+            // and the workers make progress even on one CPU.
+            let workers = 2
+            for round in 0..<2_000 {
+                let probe = ShellProbe()
+                let shell = probe.install(releaseFromInside: false)
+                let finished = DispatchGroup()
+                func start(_ body: @escaping @Sendable () -> Void) {
+                    finished.enter()
+                    Thread {
+                        body()
+                        finished.leave()
+                    }.start()
+                }
+                start {
+                    while probe.calls.load(ordering: .sequentiallyConsistent) < round % 64 {}
+                    shell.deactivate()
+                    probe.deactivated.store(true, ordering: .sequentiallyConsistent)
+                    shell.releaseIfIdle()
+                }
+                for _ in 0..<workers {
+                    start {
+                        var extra = 0
+                        while extra < 64 {
+                            // Invocations that begin after deactivate() returned must not run.
+                            let after = probe.deactivated.load(ordering: .sequentiallyConsistent)
+                            shell.invoke {
+                                SzLogRecord(level: .info, rawModule: "m:h", message: after ? "after" : "before")
+                            }
+                            extra += after ? 1 : 0
+                        }
+                    }
+                }
+                finished.wait()
+                let calls = probe.calls.load(ordering: .sequentiallyConsistent)
+                shell.invoke { SzLogRecord(level: .info, rawModule: "m:h", message: "late") }
+                let outcome = (
+                    violations: probe.violations.load(ordering: .sequentiallyConsistent),
+                    releases: probe.releases.load(ordering: .sequentiallyConsistent),
+                    released: shell.isReleased && !shell.isActive,
+                    lateCalls: probe.calls.load(ordering: .sequentiallyConsistent) - calls
+                )
+                guard outcome == (0, 1, true, 0) else {
+                    Issue.record("round \(round): \(outcome)")
+                    return
+                }
+            }
+        }
+
+        @Test("test_loggingLockReentrant: a callback native runs under the logging lock may set the level")
+        func test_loggingLockReentrant() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+
+            // Native logs on the calling thread while this thread holds the
+            // lock, as on a native failure path inside a locked SDK call; the
+            // callback's setDefaultLogLevel re-enters instead of deadlocking.
+            let levels = Mutex<[SenzingSDK.SzLogLevel]>([])
+            let registration = try SzLogging.registerCallback(minLevel: .error) { record in
+                guard record.message.contains("locked-reentry") else {
+                    return
+                }
+                SzLogging.setDefaultLogLevel(.error)
+                levels.withLock { $0.append(SzLogging.getEffectiveLogLevel()) }
+            }
+            let unopenable = fixture.unopenablePath("locked-reentry")
+            let done = DispatchSemaphore(value: 0)
+            let nested = Atomic(0)
+            Thread {
+                nested.store(LoggingLock.run { LoggingLock.run { 42 } }, ordering: .sequentiallyConsistent)
+                LoggingLock.run { SzLogging_setDefaultOutput(SzLogOutputType.file.rawValue, unopenable) }
+                done.signal()
+            }.start()
+            if done.wait(timeout: .now() + 60) == .timedOut {
+                fatalError("deadlock: a thread waited on the logging lock it holds")
+            }
+            registration.unregister()
+            #expect(nested.load(ordering: .sequentiallyConsistent) == 42)
+            #expect(levels.withLock { $0 } == [.error])
+        }
+
+        #if os(macOS)
+        @Test("test_defaultOutputAppendOnly: a file native cannot truncate throws and keeps the default sink")
+        func test_defaultOutputAppendOnly() throws {
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
+            // Append-only (UF_APPEND): appending works, but native's truncating
+            // open fails, so the SDK must reject it before native.
+            let path = fixture.directory.appendingPathComponent("append-only.log").path
+            try Data().write(to: URL(fileURLWithPath: path))
+            let flagged = chflags(path, UInt32(UF_APPEND)) == 0
+            defer { chflags(path, 0) }
+            try #require(flagged)
+
+            let collector = LogCollector()
+            try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error), collector.add)
+            let error = expectSzError(.badInput) { try SzLogging.setDefaultOutput(.file(path)) }
+            #expect(error?.message.contains("append-only.log") == true)
+            fixture.emitError("append-only-kept")
+            #expect(collector.matching("append-only-kept").count == 1, "the default callback still receives")
+        }
+        #endif
     }
 }

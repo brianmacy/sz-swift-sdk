@@ -198,6 +198,10 @@ public struct SzLogRecord: Hashable, Sendable {
 
 /// A log callback. Native may call it concurrently from many threads, so it
 /// must be thread-safe and fast. Errors cannot escape it.
+///
+/// Never call ``SzLogging`` while holding a lock the callback also takes: on a
+/// native failure path, native logs on the calling thread during the call,
+/// and the callback would deadlock on that lock.
 public typealias SzLogCallback = @Sendable (SzLogRecord) -> Void
 
 /// A registered log callback, mirroring the C# `SzLogRegistration`.
@@ -207,9 +211,16 @@ public typealias SzLogCallback = @Sendable (SzLogRecord) -> Void
 public protocol SzLogRegistration: AnyObject, Sendable {
     /// Stops delivery and unregisters the callback. Idempotent.
     ///
+    /// The callback, and what it captures, is released once no call to it is
+    /// running: here, or on a native logging thread as the last running call
+    /// returns. Released there, a capture's `deinit` runs as if inside a log
+    /// callback (sink changes throw, and unregistration skips native).
+    ///
     /// Called from inside a log callback, delivery stops at once but native
-    /// unregistration is skipped (it cannot run inside a callback); the
-    /// callback's memory is then kept for the process lifetime.
+    /// unregistration is skipped (it cannot run inside a callback): native
+    /// keeps the registration, inactive, for the process. Native still formats
+    /// each message for it, and it keeps the effective level lowered to its
+    /// minimum level.
     func unregister()
 
     /// Keeps the callback registered for the process lifetime, even after
@@ -227,16 +238,40 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 /// keep alive or destroy, and no environment is needed. The environment uses
 /// whatever logging is configured.
 ///
-/// Native applies sinks to its loggers as they are created, without
-/// synchronizing with threads that are logging. Register and unregister
-/// callbacks (including releasing an ``SzLogRegistration``), and change the
-/// default callback, output or format, only before the first subsystem is
-/// initialized or after the environment is destroyed.
+/// ## The Senzing 4.5 usage rule
+///
+/// Native rebuilds its sink list without locking it against threads that are
+/// logging. Register and unregister callbacks (including releasing an
+/// ``SzLogRegistration``), and change the default callback, output or format,
+/// only before the first subsystem is initialized or after the environment is
+/// destroyed. The first initialization is the first call that initializes any
+/// subsystem the environment exposes: ``SzEnvironment/getEngine()``,
+/// ``SzEnvironment/getDiagnostic()``, ``SzEnvironment/getConfigManager()``,
+/// ``SzEnvironment/getProduct()``, or ``SzEnvironment/getActiveConfigID()``
+/// (which initializes the engine).
+///
+/// Breaking the rule is undefined behavior inside native. The SDK keeps its
+/// own memory valid (it never frees anything native can still call), but it
+/// cannot make native safe.
+///
 /// ``setDefaultLogLevel(_:)`` and ``getEffectiveLogLevel()`` are safe at any
-/// time.
+/// time, while logging threads run. The SDK serializes its native logging
+/// calls under one process-wide lock, so a level change never races another
+/// SDK logging call.
+///
+/// ## Callbacks
 ///
 /// Calls that change sinks throw ``SzErrorKind/configuration`` when made from
-/// inside a log callback.
+/// inside a log callback. Never call ``SzLogging`` while holding a lock a
+/// callback also takes: on a native failure path, native logs on the calling
+/// thread during the call, which then deadlocks. A registration unregistered
+/// or released inside a callback stops delivery at once, but native keeps it,
+/// inactive, for the process (see ``SzLogRegistration/unregister()``).
+///
+/// Native never reports when it is done with a callback, and at process exit
+/// it ignores unregistration. So the small object native holds for each
+/// callback is intentionally never freed; only the callback and what it
+/// captures are released, once no call to it is running.
 ///
 /// ```swift
 /// // No environment needed: register before one starts, to also capture its

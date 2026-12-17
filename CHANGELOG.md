@@ -34,8 +34,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   waits for it to finish and returns `nil`, instead of returning the
   environment being destroyed.
 
+### Fixed
+
+- **Logging: a callback native can still call is never freed.** Unregistering
+  (or releasing) an `SzLogRegistration` used to free the callback's native
+  `user_data` right after `SzLogging_unregisterCallback`, which on Senzing
+  4.5 returns without waiting for callbacks running on other threads and
+  removes nothing once process exit has begun, so a thread still logging could
+  call freed memory. The object native holds is now permanent (a few dozen
+  bytes per callback, intentionally leaked); the callback and its captures are
+  released exactly once, when the registration is inactive and no call to it
+  is running. A replaced default callback is likewise released once idle,
+  instead of being kept for the process. Captures may be released on a native
+  logging thread as the last running call returns; their `deinit` then runs
+  as inside a log callback, so it cannot unregister natively mid-iteration.
+- **Logging: native sink calls are serialized.** Native 4.5 locks its sink
+  list only to add or remove a registration: `setDefaultCallback` and
+  `setDefaultOutput` replace the default sink, and `setDefaultFormatter` its
+  formatter, without that lock, so two threads calling, say,
+  `registerCallback` and `setDefaultCallback` raced inside native. Every SDK
+  call that touches the sink list or the level (`setLogLevel` reads the list)
+  now runs under one process-wide lock, which a callback native runs on the
+  locking thread can re-enter with `setDefaultLogLevel(_:)`.
+- **Logging: a log file native cannot open throws before anything changes.**
+  `setDefaultOutput(.file(_:))` checked the file in append mode, but native
+  opens it with truncation; a file that allows only appending passed the
+  check, native then kept its old output, and the SDK had already retired a
+  default callback, so default logging was silently lost. The check now opens
+  the file as native does and throws `.badInput`, keeping the default sink.
+
 ### Documentation
 
+- The Senzing 4.5 logging rule is stated precisely: "first initialization"
+  is the first call that initializes any subsystem (`getEngine()`,
+  `getDiagnostic()`, `getConfigManager()`, `getProduct()`,
+  `getActiveConfigID()`); breaking the rule is undefined behavior inside
+  native, which the SDK cannot make safe; the level calls are safe while
+  logging threads run; a registration released inside a callback stays
+  registered natively, inactive, still formatted for and still lowering the
+  effective level.
+- Logging callbacks: never call `SzLogging` while holding a lock the callback
+  also takes (native may log synchronously during the call on a failure
+  path). On Senzing 4.5, a default callback should use the bare, legacy or
+  JSONL format when more than one thread logs: native's default format races
+  in the unsynchronized default callback sink.
 - Install steps add `brew trust` for the Senzing tap; the quick start reads the
   engine settings from `SENZING_ENGINE_CONFIGURATION_JSON` instead of
   hard-coding paths; examples use ISO 8601 dates; the default flags are noted

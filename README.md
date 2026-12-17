@@ -214,8 +214,11 @@ let results = try await engine.searchByAttributes(query, as: SzSearchResponse.se
 **Logging.** `SzLogging` receives the engine's native log messages in a
 callback or redirects its default output. It is a static interface over
 process-wide native logging: no environment is needed, and the environment
-uses whatever is configured. Register before the first `getEngine()` and
-unregister after `destroy()`:
+uses whatever is configured. On Senzing 4.5, register, unregister and change
+sinks only before the first subsystem is initialized (`getEngine()`,
+`getDiagnostic()`, `getConfigManager()`, `getProduct()`, `getActiveConfigID()`)
+or after `destroy()`; breaking that rule is undefined behavior inside native,
+which the SDK cannot prevent. `setDefaultLogLevel(_:)` is safe at any time:
 
 ```swift
 let registration = try SzLogging.registerCallback(minLevel: .warn) { record in

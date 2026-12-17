@@ -27,15 +27,16 @@ extension SzLogging {
         _ callback: @escaping SzLogCallback
     ) throws(SzError) -> any SzLogRegistration {
         try LogCallbackDepth.refuseInside("registering a log callback")
-        let slot = LogCallbackSlot(callback)
-        let userData = Unmanaged.passRetained(slot).toOpaque()
-        let handle = SzLogging_registerCallbackWithFormat(
-            logTrampoline,
-            userData,
-            options.minLevel.rawValue,
-            options.format.rawValue
-        )
-        return try SzCoreLogRegistration.adopt(handle, slot: slot)
+        let shell = LogCallbackShell.permanent(callback)
+        let handle = LoggingLock.run {
+            SzLogging_registerCallbackWithFormat(
+                logTrampoline,
+                shell.userData,
+                options.minLevel.rawValue,
+                options.format.rawValue
+            )
+        }
+        return try SzCoreLogRegistration.adopt(handle, shell: shell)
     }
 
     /// Registers a callback for messages at or above `minLevel` in the
@@ -50,8 +51,19 @@ extension SzLogging {
     }
 
     /// Makes `callback` the default sink in place of stderr, stdout or a file
-    /// (`SzLogging_setDefaultCallback`). A replaced default callback is kept
-    /// for the process lifetime.
+    /// (`SzLogging_setDefaultCallback`).
+    ///
+    /// A default callback replaced by another, or by
+    /// ``setDefaultOutput(_:)``, stops receiving messages and is released once
+    /// no call to it is running.
+    ///
+    /// On Senzing 4.5, give a default callback the ``SzLogFormat/bare``,
+    /// ``SzLogFormat/legacy`` or ``SzLogFormat/jsonl`` format when more than
+    /// one thread logs. Native serializes nothing in the default callback's
+    /// sink, and its ``SzLogFormat/default`` formatter rewrites a cached
+    /// timestamp for every message, so concurrent messages race inside
+    /// native. Registered callbacks and the stderr, stdout, file and null
+    /// outputs are unaffected.
     ///
     /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultCallback(
@@ -59,14 +71,16 @@ extension SzLogging {
         _ callback: @escaping SzLogCallback
     ) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultCallback")
-        // Retained for the process lifetime: native has no release hook for a
-        // replaced default callback.
-        let userData = Unmanaged.passRetained(LogCallbackSlot(callback)).toOpaque()
-        _ = SzLogging_setDefaultCallback(logTrampoline, userData, options.minLevel.rawValue)
-        // setDefaultCallback installs the legacy format; apply the requested one.
-        if options.format != .legacy {
-            SzLogging_setDefaultFormatter(options.format.rawValue)
+        let shell = LogCallbackShell.permanent(callback)
+        let replaced = LoggingLock.run {
+            _ = SzLogging_setDefaultCallback(logTrampoline, shell.userData, options.minLevel.rawValue)
+            // setDefaultCallback installs the legacy format; apply the requested one.
+            if options.format != .legacy {
+                SzLogging_setDefaultFormatter(options.format.rawValue)
+            }
+            return DefaultSinkCallback.replace(with: shell)
         }
+        replaced?.retire()
     }
 
     /// Sends the default sink to stderr, stdout, a file or nowhere
@@ -74,88 +88,94 @@ extension SzLogging {
     ///
     /// Native resets the default format to ``SzLogFormat/legacy`` when the
     /// output changes, so call ``setDefaultFormat(_:)`` afterwards. A file is
-    /// flushed when the output is replaced and at process exit.
+    /// truncated, as native opens it, and flushed when the output is replaced
+    /// and at process exit. A default callback this replaces stops receiving
+    /// messages.
     ///
     /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
-    ///   cannot be opened for appending; ``SzErrorKind/configuration`` inside
-    ///   a log callback.
+    ///   cannot be opened for writing with truncation, before the default
+    ///   output changes; ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultOutput")
-        guard case .file(let file) = output else {
-            SzLogging_setDefaultOutput(output.outputType.rawValue, nil)
-            return
+        let path = try output.path.map { (path) throws(SzError) in try writableLogFile(path) }
+        let replaced = LoggingLock.run {
+            SzLogging_setDefaultOutput(output.outputType.rawValue, path)
+            return DefaultSinkCallback.replace(with: nil)
         }
-        let path = try writableLogFile(file)
-        SzLogging_setDefaultOutput(output.outputType.rawValue, path)
+        replaced?.retire()
     }
 
     /// Sets how the default sink formats messages
     /// (`SzLogging_setDefaultFormatter`).
     ///
+    /// On Senzing 4.5, avoid ``SzLogFormat/default`` while a default callback
+    /// is the default sink and more than one thread logs (see
+    /// ``setDefaultCallback(_:_:)``).
+    ///
     /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
     public static func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultFormat")
-        SzLogging_setDefaultFormatter(format.rawValue)
+        LoggingLock.run { SzLogging_setDefaultFormatter(format.rawValue) }
     }
 
-    /// Sets the native log level (`SzLogging_setLogLevel`), at any time.
-    /// Native keeps it no higher than the lowest registered callback's
-    /// minimum level.
+    /// Sets the native log level (`SzLogging_setLogLevel`), at any time,
+    /// including while logging threads run and from inside a log callback.
+    /// The SDK serializes it against its other logging calls. Native keeps
+    /// the level no higher than the lowest registered callback's minimum
+    /// level.
     public static func setDefaultLogLevel(_ level: SzLogLevel) {
-        SzLogging_setLogLevel(level.rawValue)
+        LoggingLock.run { SzLogging_setLogLevel(level.rawValue) }
     }
 
     /// Returns the level native currently logs at (`SzLogging_getLogLevel`).
     public static func getEffectiveLogLevel() -> SzLogLevel {
-        // Native returns a SzLogLevel value; clamp so the result is total.
+        // Native reads only the logger's atomic level, not the sink list, so
+        // this takes no lock. It returns a SzLogLevel value; clamp so the
+        // result is total.
         SzLogLevel.allCases[Int(min(max(SzLogging_getLogLevel(), 0), SzLogLevel.off.rawValue))]
     }
 
     /// Validates a log file path: creates its parent directories and opens it
-    /// for appending, so an unusable path is reported instead of native
-    /// silently dropping output.
+    /// as native will (write, create, truncate), so an unusable path is
+    /// reported before the default output changes. Native would only log the
+    /// failure and keep its previous output, after the SDK had retired a
+    /// default callback.
     static func writableLogFile(_ path: String) throws(SzError) -> String {
         if path.isEmpty || path.contains("\0") {
             throw SzError(.badInput, message: "Log file path must be non-empty and contain no NUL: \"\(path)\"")
         }
         let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        guard let file = fopen(path, "a") else {
+        // Native truncates the file when it opens it, so this does too.
+        guard let file = fopen(path, "w") else {
             let reason = String(cString: strerror(errno))
-            throw SzError(.badInput, message: "Cannot open log file \"\(path)\" for appending: \(reason)")
+            throw SzError(.badInput, message: "Cannot open log file \"\(path)\" for writing: \(reason)")
         }
         fclose(file)
         return path
     }
 }
 
-/// One registration's callback, passed to native as `user_data`.
-final class LogCallbackSlot: Sendable {
-    let callback: SzLogCallback
-    let active = Atomic(true)
-
-    init(_ callback: @escaping SzLogCallback) {
-        self.callback = callback
-    }
-
-    /// Delivers a native message unless the registration was deactivated.
+extension LogCallbackShell {
+    /// Delivers a native message: a valid message level (never OFF, a filter
+    /// value) becomes an ``SzLogRecord`` for the callback.
     func deliver(level: Int32, module: UnsafePointer<CChar>, message: UnsafePointer<CChar>) {
-        // Out of range, or OFF (a filter value, never a message level): drop.
-        guard active.load(ordering: .acquiring), let level = SzLogLevel(rawValue: level), level != .off else {
-            return
+        invoke { () -> SzLogRecord? in
+            guard let level = SzLogLevel(rawValue: level), level != .off else {
+                return nil
+            }
+            return SzLogRecord(level: level, rawModule: String(cString: module), message: String(cString: message))
         }
-        let record = SzLogRecord(level: level, rawModule: String(cString: module), message: String(cString: message))
-        LogCallbackDepth.during { callback(record) }
     }
 }
 
-/// The native entry point for every registration; `userData` is the
-/// registration's own ``LogCallbackSlot``.
+/// The native entry point for every callback; `userData` is the callback's
+/// permanent ``LogCallbackShell``.
 let logTrampoline: NativeLogCallback = { level, module, message, userData in
     guard let module, let message, let userData else {
         return
     }
-    Unmanaged<LogCallbackSlot>.fromOpaque(userData).takeUnretainedValue()
+    Unmanaged<LogCallbackShell>.fromOpaque(userData).takeUnretainedValue()
         .deliver(level: level, module: module, message: message)
 }
 
@@ -166,16 +186,16 @@ typealias NativeLogCallback =
     ) -> Void
 
 final class SzCoreLogRegistration: SzLogRegistration {
-    /// Wraps a native registration handle, or releases `slot` (retained once
-    /// as native `user_data`) and throws when native refused it.
+    /// Wraps a native registration handle, or retires `shell` and throws
+    /// when native refused it.
     static func adopt(
-        _ handle: UnsafeMutableRawPointer?, slot: LogCallbackSlot
+        _ handle: UnsafeMutableRawPointer?, shell: LogCallbackShell
     ) throws(SzError) -> SzCoreLogRegistration {
         guard let handle else {
-            Unmanaged.passUnretained(slot).release()
+            shell.retire()
             throw SzError(.unrecoverable, message: "SzLogging_registerCallbackWithFormat: registration refused")
         }
-        return SzCoreLogRegistration(handle: handle, slot: slot)
+        return SzCoreLogRegistration(handle: handle, shell: shell)
     }
 
     private enum State {
@@ -183,11 +203,11 @@ final class SzCoreLogRegistration: SzLogRegistration {
         case released
     }
 
-    private let slot: LogCallbackSlot
+    private let shell: LogCallbackShell
     private let state: Locked<State>
 
-    init(handle: UnsafeMutableRawPointer, slot: LogCallbackSlot) {
-        self.slot = slot
+    init(handle: UnsafeMutableRawPointer, shell: LogCallbackShell) {
+        self.shell = shell
         self.state = Locked(.registered(handle))
     }
 
@@ -196,21 +216,23 @@ final class SzCoreLogRegistration: SzLogRegistration {
     }
 
     var isRegistered: Bool {
-        slot.active.load(ordering: .acquiring)
+        shell.isActive
     }
 
     func unregister() {
         guard let handle = take() else {
             return
         }
-        slot.active.store(false, ordering: .releasing)
-        if LogCallbackDepth.isInside {
-            // Native cannot unregister from inside a callback: delivery is
-            // already off, and the slot stays retained for the process.
-            return
+        shell.deactivate()
+        // Native cannot unregister from inside a callback: delivery is off,
+        // and the native registration stays, inactive, for the process.
+        if !LogCallbackDepth.isInside {
+            LoggingLock.run { SzLogging_unregisterCallback(handle) }
         }
-        SzLogging_unregisterCallback(handle)
-        Unmanaged.passUnretained(slot).release()
+        // Native may still call the shell (a call already running, or at
+        // process exit, when native ignores unregistration); the shell stays
+        // valid, and only the callback is released once idle.
+        shell.releaseIfIdle()
     }
 
     func leak() {
