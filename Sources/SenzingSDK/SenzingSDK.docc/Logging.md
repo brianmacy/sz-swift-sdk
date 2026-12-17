@@ -6,32 +6,34 @@ output.
 ## Overview
 
 ``SzLogging`` wraps the runtime's `libSzLogging` C API. Its names follow the
-Senzing C++ and Rust SDKs in the C# style. Get it from
-``SzEnvironment/getLogging()``: logging is process-wide and does not depend on
-the environment being initialized or alive.
+Senzing C++ and Rust SDKs in the C# style. It is a static interface: logging is
+process-global native state with one implementation, so there is no logging
+object to create, keep alive or destroy, and no environment is needed. The
+only lifetimes are the environment's and each registration's, and neither has
+to outlive the other. The environment uses whatever logging is configured.
 
 ```swift
-let environment = try SzCoreEnvironment(instanceName: "my-app", settings: settings)
-let logging = environment.getLogging()
-
-// Before the first getEngine(): register, then silence stderr.
-let registration = try logging.registerCallback(minLevel: .info) { record in
+// Register before the first getEngine() to capture the runtime's setup
+// messages, then silence stderr.
+let registration = try SzLogging.registerCallback(minLevel: .info) { record in
     print("[\(record.level)] \(record.module): \(record.message)")
 }
-try logging.setDefaultOutput(.null)
+try SzLogging.setDefaultOutput(.null)
 
+let environment = try SzCoreEnvironment(instanceName: "my-app", settings: settings)
 let engine = try environment.getEngine()
 // ... use the engine; setDefaultLogLevel(_:) is safe at any time ...
 
 environment.destroy()
-registration.unregister()
-try logging.setDefaultOutput(.stderr)
+registration.unregister()  // before or after destroy(): either order works
+try SzLogging.setDefaultOutput(.stderr)
 ```
 
 ### When to change logging
 
-Every logging call is safe at any time, from any thread, also while an
-environment is initialized and other threads are logging.
+Every logging call is safe at any time, from any thread: before any
+environment exists, while one is initialized and other threads are logging,
+and after it is destroyed.
 
 ### Callbacks
 
@@ -75,7 +77,6 @@ per-registration levels, the session name on each record) is not wrapped yet.
 ### Controls
 
 - ``SzLogging``
-- ``SzCoreLogging``
 - ``SzLogRegistration``
 
 ### Values

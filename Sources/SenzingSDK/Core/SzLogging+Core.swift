@@ -7,22 +7,20 @@ internal import Sz
 internal import CSenzing
 #endif
 
-/// The ``SzLogging`` over the native `libSzLogging` API, mirroring the C#
-/// `SzCoreLogging`.
+/// ``SzLogging``'s static functions over the native `libSzLogging` API.
 ///
-/// There is one instance per process (``getInstance()``), also returned by
-/// ``SzEnvironment/getLogging()``.
-public final class SzCoreLogging: SzLogging {
-    private static let instance = SzCoreLogging()
-
-    private init() {}
-
-    /// Returns the process-wide logging controls (C# `GetInstance`).
-    public static func getInstance() -> SzCoreLogging {
-        instance
-    }
-
-    public func registerCallback(
+/// Each function is at most one native call per native concept: native holds
+/// every piece of logging state, so there is no instance to create or keep.
+extension SzLogging {
+    /// Registers a process-wide callback that receives messages from all
+    /// threads at or above `options.minLevel`, lowering the native level if
+    /// needed (`SzLogging_registerCallbackWithFormat`).
+    ///
+    /// The returned ``SzLogRegistration`` unregisters when it is released.
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback;
+    ///   ``SzErrorKind/unrecoverable`` if native refuses the registration.
+    public static func registerCallback(
         _ options: SzLogCallbackOptions,
         _ callback: @escaping SzLogCallback
     ) throws(SzError) -> any SzLogRegistration {
@@ -38,7 +36,23 @@ public final class SzCoreLogging: SzLogging {
         return try SzCoreLogRegistration.adopt(handle, slot: slot)
     }
 
-    public func setDefaultCallback(
+    /// Registers a callback for messages at or above `minLevel` in the
+    /// ``SzLogFormat/bare`` format.
+    ///
+    /// - Throws: As ``registerCallback(_:_:)``.
+    public static func registerCallback(
+        minLevel: SzLogLevel,
+        _ callback: @escaping SzLogCallback
+    ) throws(SzError) -> any SzLogRegistration {
+        try registerCallback(SzLogCallbackOptions(minLevel: minLevel), callback)
+    }
+
+    /// Makes `callback` the default sink in place of stderr, stdout or a file
+    /// (`SzLogging_setDefaultCallback`). A replaced default callback is kept
+    /// for the process lifetime.
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
+    public static func setDefaultCallback(
         _ options: SzLogCallbackOptions,
         _ callback: @escaping SzLogCallback
     ) throws(SzError) {
@@ -53,19 +67,46 @@ public final class SzCoreLogging: SzLogging {
         }
     }
 
-    public func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
+    /// Sends the default sink to stderr, stdout, a file or nowhere
+    /// (`SzLogging_setDefaultOutput`).
+    ///
+    /// The default level and format are kept. Native truncates a file when it
+    /// opens it; a file is flushed when the output is replaced, when the
+    /// environment is destroyed, and at process exit.
+    ///
+    /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
+    ///   cannot be opened, or when native refuses the output;
+    ///   ``SzErrorKind/configuration`` inside a log callback.
+    public static func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultOutput")
         guard case .file(let file) = output else {
-            try Self.check(SzLogging_setDefaultOutput(output.outputType.rawValue, nil), "SzLogging_setDefaultOutput")
+            try check(SzLogging_setDefaultOutput(output.outputType.rawValue, nil), "SzLogging_setDefaultOutput")
             return
         }
-        let path = try Self.writableLogFile(file)
-        try Self.check(SzLogging_setDefaultOutput(output.outputType.rawValue, path), "SzLogging_setDefaultOutput")
+        let path = try writableLogFile(file)
+        try check(SzLogging_setDefaultOutput(output.outputType.rawValue, path), "SzLogging_setDefaultOutput")
     }
 
-    public func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
+    /// Sets how the default sink formats messages
+    /// (`SzLogging_setDefaultFormatter`).
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback;
+    ///   ``SzErrorKind/badInput`` when native refuses the format.
+    public static func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultFormat")
-        try Self.check(SzLogging_setDefaultFormatter(format.rawValue), "SzLogging_setDefaultFormatter")
+        try check(SzLogging_setDefaultFormatter(format.rawValue), "SzLogging_setDefaultFormatter")
+    }
+
+    /// Sets the native log level (`SzLogging_setLogLevel`). Native keeps it no
+    /// higher than the lowest registered callback's minimum level.
+    public static func setDefaultLogLevel(_ level: SzLogLevel) {
+        SzLogging_setLogLevel(level.rawValue)
+    }
+
+    /// Returns the level native currently logs at (`SzLogging_getLogLevel`).
+    public static func getEffectiveLogLevel() -> SzLogLevel {
+        // Native returns a SzLogLevel value; clamp so the result is total.
+        SzLogLevel.allCases[Int(min(max(SzLogging_getLogLevel(), 0), SzLogLevel.off.rawValue))]
     }
 
     /// Throws for a non-zero `libSzLogging` status: -1 invalid argument,
@@ -80,15 +121,6 @@ public final class SzCoreLogging: SzLogging {
         default:
             throw SzError(.unrecoverable, message: "\(function) failed (status \(status))")
         }
-    }
-
-    public func setDefaultLogLevel(_ level: SzLogLevel) {
-        SzLogging_setLogLevel(level.rawValue)
-    }
-
-    public func getEffectiveLogLevel() -> SzLogLevel {
-        // Native returns a SzLogLevel value; clamp so the result is total.
-        SzLogLevel.allCases[Int(min(max(SzLogging_getLogLevel(), 0), SzLogLevel.off.rawValue))]
     }
 
     /// Validates a log file path: creates its parent directories and opens it

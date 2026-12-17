@@ -131,7 +131,8 @@ extension EngineTests {
 
         @Test("test_reentrancy: an SDK call from a log callback during an SDK call fails instead of deadlocking")
         func test_reentrancy() throws {
-            let logging = try LoggingFixture()
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let repository = try TestRepository()
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
@@ -140,7 +141,7 @@ extension EngineTests {
             let destroyed = DispatchSemaphore(value: 0)
             // Native traces SzEnvironment_init on the calling thread, inside
             // the first getEngine() call.
-            let registration = try logging.logging.registerCallback(minLevel: .trace) { record in
+            let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
                 guard record.message.hasPrefix("SzEnvironment_init("), outcome.withLock({ $0 == nil }) else {
                     return
                 }
@@ -168,13 +169,14 @@ extension EngineTests {
 
         @Test("test_destroyInsideCall: destroy() from a log callback runs when the SDK call returns")
         func test_destroyInsideCall() throws {
-            let logging = try LoggingFixture()
+            let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let repository = try TestRepository()
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
                 instanceName: "destroy-inside", settings: repository.settings)
             let seenDuringCall = Mutex<Bool?>(nil)
-            let registration = try logging.logging.registerCallback(minLevel: .trace) { record in
+            let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
                 guard record.message.hasPrefix("SzEnvironment_init("), seenDuringCall.withLock({ $0 == nil }) else {
                     return
                 }

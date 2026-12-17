@@ -6,6 +6,9 @@
 /// session on its repository) and returns the same instance on later calls. After ``destroy()`` every subsystem
 /// method throws ``SzErrorKind/environmentDestroyed``.
 ///
+/// Logging is not part of the environment: ``SzLogging`` configures it
+/// process-wide, and the environment uses whatever is configured.
+///
 /// ``SzCoreEnvironment`` is the implementation over the native engine.
 public protocol SzEnvironment: AnyObject, Sendable {
     /// Returns the product subsystem (version and license information).
@@ -19,13 +22,6 @@ public protocol SzEnvironment: AnyObject, Sendable {
 
     /// Returns the diagnostic subsystem.
     func getDiagnostic() throws(SzError) -> any SzDiagnostic
-
-    /// Returns the process-wide logging controls.
-    ///
-    /// Logging is not tied to the environment's lifetime: it works before the
-    /// first subsystem is initialized and after ``destroy()``, so log
-    /// callbacks can be installed before the engine starts.
-    func getLogging() -> any SzLogging
 
     /// Returns the ID of the configuration the session is running.
     func getActiveConfigID() throws(SzError) -> Int64

@@ -30,7 +30,7 @@ import Foundation
 ///
 /// The runtime names the category of each native error code
 /// (`SzError_getCategory`, `libSzError.h`); the SDK keeps no code table. A
-/// category name maps to the kind of the same ``rawValue``; a category this SDK
+/// category name maps to the kind of the same `rawValue`; a category this SDK
 /// does not know maps to its nearest known parent (`SzError_getCategories`).
 ///
 /// Two kinds sit outside the engine tree because they are raised by this SDK,

@@ -17,7 +17,7 @@ Senzing features, or private build information.
 | `Package.swift` | `CSenzing` finds the runtime through pkg-config (`senzing.pc`, from `tools/senzing-pkgconfig.sh`): no unsafe flags in the `SenzingSDK` product. Tests and examples alone add an rpath (unsafe flags) to `libSz`. |
 | `Sources/CSenzing` | Module map + umbrella header over the runtime's C headers (nothing vendored). |
 | `Sources/SenzingSDK/*.swift` | Public protocols (`SzEnvironment`, `SzEngine`, ...), `SzError`, `SzFlags`, defaults, typed and async APIs. |
-| `Sources/SenzingSDK/Core` | `SzCore*` classes over the C API. |
+| `Sources/SenzingSDK/Core` | `SzCore*` classes over the C API; `SzLogging+Core.swift`, `SzLogging`'s static functions. |
 | `Sources/SenzingSDK/Internal` | Native call helpers, locks, JSON helpers. |
 | `Sources/SenzingSDK/Generated` | Flag constants from `szflags.json`, and `SzAsyncEngine`'s mirror. Do not edit. |
 | `Sources/SenzingSDK/Models` | `Codable` response models. |
@@ -65,8 +65,9 @@ Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-p
 - **`SzAsyncEngine` runs calls on its own pthread workers**, never GCD or the
   cooperative pool: the engine keeps working state per OS thread. Its methods
   are generated; edit `SzEngine`, then run `swift tools/generate-async-engine.swift`.
-- **`SzLogging` is the exception**: process-wide, outside any environment's
-  lock and lifetime. Each registration's slot is native `user_data`; sink
+- **`SzLogging` is the exception**: a static interface (caseless `enum`),
+  process-wide, outside any environment's lock and lifetime; no environment
+  accessor. Each registration's slot is native `user_data`; sink
   changes inside a callback throw `.configuration`. Logging tests restore
   stderr/legacy/ERROR.
 - **Typed throws everywhere**: `throws(SzError)`. Closures passed to typed APIs
