@@ -38,7 +38,6 @@ same; members use Swift naming.
 | `Destroy()` | `destroy()` |
 | `IsDestroyed()` | `isDestroyed` |
 | `SzCoreEnvironment.GetActiveInstance()` | `SzCoreEnvironment.getActiveInstance()` |
-| `GetLogging()` (C++/Rust SDKs) | `getLogging()` |
 
 ## SzEngine
 
@@ -109,12 +108,13 @@ same; members use Swift naming.
 ## SzLogging
 
 The C# SDK has no logging API. `SzLogging` follows the Senzing C++ and Rust
-SDKs (C# naming) over the v5 `libSzLogging.h` C API.
+SDKs (C# naming) over the v5 `libSzLogging.h` C API. It is a static interface
+(a caseless `enum` with `static` functions), independent of the environment:
+there is no `getLogging()` and no logging instance.
 
 | C++ SDK | Swift | C API |
 |---|---|---|
-| `SzCoreLogging::GetInstance()` | `SzCoreLogging.getInstance()` | |
-| `RegisterCallback(options, callback)` | `registerCallback(_:_:)`, `registerCallback(minLevel:_:)` | `SzLogging_registerCallbackWithFormat` |
+| `RegisterCallback(options, callback)` | `SzLogging.registerCallback(_:_:)`, `registerCallback(minLevel:_:)` | `SzLogging_registerCallbackWithFormat` |
 | `SetDefaultCallback(options, callback)` | `setDefaultCallback(_:_:)` | `SzLogging_setDefaultCallback` (+ `SzLogging_setDefaultFormatter`) |
 | `SetDefaultOutput(output)` | `setDefaultOutput(_:)` | `SzLogging_setDefaultOutput` |
 | `SetDefaultFormat(format)` | `setDefaultFormat(_:)` | `SzLogging_setDefaultFormatter` |

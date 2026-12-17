@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed (breaking: Senzing v5 session C API)
 
+- **Logging is independent of the environment.** `SzLogging` is now a static
+  interface (a caseless `public enum SzLogging` with `static` functions)
+  instead of a protocol reached through `SzEnvironment.getLogging()`: logging
+  is process-global native state with one implementation (`libSzLogging`), so
+  there is no logging object to create, keep alive or destroy, and no
+  lifetime or ordering requirement between logging, registrations and the
+  environment. The environment uses whatever logging is configured. Removed
+  with no shim: `SzEnvironment.getLogging()`, the `SzLogging` protocol, and
+  `SzCoreLogging` with `getInstance()`. Method names are unchanged;
+  `SzLogRegistration` still unregisters when released. Migration:
+  `environment.getLogging().setDefaultLogLevel(.debug)` becomes
+  `SzLogging.setDefaultLogLevel(.debug)`, and `logging.registerCallback(...)`
+  becomes `SzLogging.registerCallback(...)`.
+
 - **No verbose flag.** `SzEnvironment_init` no longer takes a verbose
   argument, so the SDK drops it with no shim: `SzCoreEnvironment`'s
   `verboseLogging` initializer parameter and property and

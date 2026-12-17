@@ -152,10 +152,6 @@ public final class SzCoreEnvironment: SzEnvironment, @unchecked Sendable {
         }
     }
 
-    public func getLogging() -> any SzLogging {
-        SzCoreLogging.getInstance()
-    }
-
     public func getActiveConfigID() throws(SzError) -> Int64 {
         try state.execute { () throws(SzError) -> Int64 in
             let session = try subsystems.withLock { (cache) throws(SzError) in try openSession(&cache) }
