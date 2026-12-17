@@ -8,6 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed (breaking: Senzing v5 session C API)
 
+- **Logging uses the v5 Ex API with native release.** Every registration is
+  `SzLogging_registerCallbackEx`, and `setDefaultCallback` is
+  `SzLogging_setDefaultCallbackEx` (level and format in one call), each with
+  a release hook: native releases the closure exactly once, after the
+  registration is removed and no invocation is in flight. A callback
+  unregistered from inside a callback, or a replaced default callback, is no
+  longer leaked, and every `SzLogging` call is allowed from inside a callback
+  (the `.configuration` error there is gone).
+  - Added: `registerThreadLocalCallback(_:_:)`, `captureThreadLogs(_:)` and
+    `SzLogCapture`; `SzLogRegistration.setLevel(_:)` / `getLevel()`;
+    `getDefaultOutput()`, `getDefaultFormat()`, `getDefaultLogLevel()`;
+    `SzLogOutput.appendFile(_:)` and `.callback`, and `SzLogOutputType`
+    `.callback` / `.fileAppend`; `SzLogRecord.timestampNs`, `timestamp`,
+    `threadID` and `session` (the session a message was logged for).
+  - Breaking: `setDefaultLogLevel(_:)` and `getEffectiveLogLevel()` now
+    throw (`.unrecoverable` during process exit; native returns a status), and
+    `SzLogRegistration` has two new requirements. `setDefaultOutput(_:)` no
+    longer opens a file itself: native creates it and returns -2 for one it
+    cannot open (`.badInput`, the previous output kept). Status returns other
+    than -1, -2, -3 throw `.general`.
+
 - **Logging is independent of the environment.** `SzLogging` is now a static
   interface (a caseless `public enum SzLogging` with `static` functions)
   instead of a protocol reached through `SzEnvironment.getLogging()`: logging

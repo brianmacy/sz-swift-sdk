@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A native log severity, from most to least verbose, mirroring the C#
 /// `SzLogLevel` (`libSzLogging.h` `SzLogLevel`).
@@ -108,10 +109,16 @@ public enum SzLogOutputType: Int32, CaseIterable, Sendable {
     case file = 2
     /// `SZ_LOG_OUTPUT_NULL`: discarded (registered callbacks still receive).
     case null = 3
+    /// `SZ_LOG_OUTPUT_CALLBACK`: a default callback is set. Reported by
+    /// ``SzLogging/getDefaultOutput()`` only.
+    case callback = 4
+    /// `SZ_LOG_OUTPUT_FILE_APPEND`: a file, appended to.
+    case fileAppend = 5
 }
 
-/// A default-sink destination for ``SzLogging/setDefaultOutput(_:)``,
-/// mirroring the C# `SzLogOutput`.
+/// A default-sink destination for ``SzLogging/setDefaultOutput(_:)``, as
+/// ``SzLogging/getDefaultOutput()`` reports it, mirroring the C#
+/// `SzLogOutput`.
 public enum SzLogOutput: Hashable, Sendable {
     /// Standard error (the native default).
     case stderr
@@ -119,9 +126,15 @@ public enum SzLogOutput: Hashable, Sendable {
     case stdout
     /// Discard default output; registered callbacks still receive messages.
     case null
-    /// A file, created (with its parent directories) if missing. Native
-    /// truncates an existing file when it opens it.
+    /// A file, created (with its parent directories) if missing and truncated
+    /// when native opens it.
     case file(String)
+    /// A file, created (with its parent directories) if missing; native keeps
+    /// what is already there and appends.
+    case appendFile(String)
+    /// A default callback is set. Reported by ``SzLogging/getDefaultOutput()``
+    /// only: install one with ``SzLogging/setDefaultCallback(_:_:)``.
+    case callback
 
     /// The destination kind.
     public var outputType: SzLogOutputType {
@@ -130,15 +143,17 @@ public enum SzLogOutput: Hashable, Sendable {
         case .stdout: .stdout
         case .null: .null
         case .file: .file
+        case .appendFile: .fileAppend
+        case .callback: .callback
         }
     }
 
-    /// The file path for ``file(_:)``; `nil` otherwise.
+    /// The file path for ``file(_:)`` and ``appendFile(_:)``; `nil` otherwise.
     public var path: String? {
-        if case .file(let path) = self {
-            return path
+        switch self {
+        case .file(let path), .appendFile(let path): path
+        case .stderr, .stdout, .null, .callback: nil
         }
-        return nil
     }
 }
 
@@ -179,13 +194,33 @@ public struct SzLogRecord: Hashable, Sendable {
     public let message: String
     /// The module exactly as native reported it, e.g. `szstatic:82eb15f5faba9bab`.
     public let rawModule: String
+    /// When native logged the message: UTC nanoseconds since the Unix epoch.
+    public let timestampNs: Int64?
+    /// The OS thread id of the logging thread (the id thread-local
+    /// registrations filter on).
+    public let threadID: UInt64?
+    /// The session the message was logged for: the name the environment opened
+    /// it with (its `instanceName`). `nil` for a process-level message
+    /// (runtime initialization and destruction, the logging API itself,
+    /// threads no session owns).
+    public let session: String?
 
     /// Creates a record, splitting `rawModule` into ``module`` and
     /// ``threadHash``.
-    public init(level: SzLogLevel, rawModule: String, message: String) {
+    public init(
+        level: SzLogLevel,
+        rawModule: String,
+        message: String,
+        timestampNs: Int64? = nil,
+        threadID: UInt64? = nil,
+        session: String? = nil
+    ) {
         self.level = level
         self.rawModule = rawModule
         self.message = message
+        self.timestampNs = timestampNs
+        self.threadID = threadID
+        self.session = session
         if let colon = rawModule.lastIndex(of: ":") {
             module = String(rawModule[..<colon])
             threadHash = String(rawModule[rawModule.index(after: colon)...])
@@ -193,6 +228,11 @@ public struct SzLogRecord: Hashable, Sendable {
             module = rawModule
             threadHash = ""
         }
+    }
+
+    /// When native logged the message, from ``timestampNs``.
+    public var timestamp: Date? {
+        timestampNs.map { Date(timeIntervalSince1970: Double($0) / 1_000_000_000) }
     }
 }
 
@@ -204,12 +244,18 @@ public typealias SzLogCallback = @Sendable (SzLogRecord) -> Void
 ///
 /// The callback stays registered until ``unregister()`` or until the
 /// registration is released. ``leak()`` keeps it for the process lifetime.
+///
+/// Native owns the end of the callback's life: it releases the closure (and
+/// everything it captured) exactly once, after the registration is removed
+/// and no invocation of it is in flight.
 public protocol SzLogRegistration: AnyObject, Sendable {
     /// Stops delivery and unregisters the callback. Idempotent.
     ///
-    /// Called from inside a log callback, delivery stops at once but native
-    /// unregistration is skipped (it cannot run inside a callback); the
-    /// callback's memory is then kept for the process lifetime.
+    /// Outside any log callback, native waits for invocations in flight on
+    /// other threads, and the closure has been released when this returns.
+    /// Inside a log callback (its own or another's), delivery stops at once and
+    /// this returns without waiting; native releases the closure when the last
+    /// invocation in flight returns.
     func unregister()
 
     /// Keeps the callback registered for the process lifetime, even after
@@ -218,6 +264,57 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 
     /// Whether the callback still receives messages.
     var isRegistered: Bool { get }
+
+    /// Changes this callback's minimum level in place
+    /// (`SzLogging_setCallbackLevel`); native recomputes the effective level.
+    ///
+    /// - Throws: ``SzErrorKind/badInput`` once the callback is unregistered.
+    func setLevel(_ minLevel: SzLogLevel) throws(SzError)
+
+    /// This callback's current minimum level (`SzLogging_getCallbackLevel`).
+    ///
+    /// - Throws: ``SzErrorKind/badInput`` once the callback is unregistered.
+    func getLevel() throws(SzError) -> SzLogLevel
+}
+
+/// The records logged on one thread, collected until ``finish()``. Created by
+/// ``SzLogging/captureThreadLogs(_:)``.
+///
+/// It is one thread-local registration whose callback owns the buffer. Work
+/// the engine does on its own threads is not captured. Releasing it without
+/// ``finish()`` ends the capture.
+public final class SzLogCapture: Sendable {
+    private let registration: any SzLogRegistration
+    private let buffer: LogRecordBuffer
+
+    init(registration: any SzLogRegistration, buffer: LogRecordBuffer) {
+        self.registration = registration
+        self.buffer = buffer
+    }
+
+    /// Unregisters, then returns everything captured. A second call returns
+    /// an empty array.
+    public func finish() -> [SzLogRecord] {
+        registration.unregister()
+        return buffer.take()
+    }
+}
+
+/// The buffer a capture's callback appends to.
+final class LogRecordBuffer: Sendable {
+    private let records = Mutex<[SzLogRecord]>([])
+
+    func add(_ record: SzLogRecord) {
+        records.withLock { $0.append(record) }
+    }
+
+    /// Returns the records so far and empties the buffer.
+    func take() -> [SzLogRecord] {
+        records.withLock { records in
+            defer { records = [] }
+            return records
+        }
+    }
 }
 
 /// Senzing native logging (`libSzLogging`): a static interface.
@@ -230,8 +327,7 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 /// whatever is configured.
 ///
 /// Every call is safe at any time, from any thread, also while an environment
-/// is initialized. Calls that change sinks throw ``SzErrorKind/configuration``
-/// when made from inside a log callback.
+/// is initialized and from inside a log callback.
 ///
 /// ```swift
 /// // No environment needed: register before one starts to capture its

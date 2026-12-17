@@ -67,9 +67,11 @@ Never add unsafe flags to `CSenzing` or `SenzingSDK`: they would break version-p
   are generated; edit `SzEngine`, then run `swift tools/generate-async-engine.swift`.
 - **`SzLogging` is the exception**: a static interface (caseless `enum`),
   process-wide, outside any environment's lock and lifetime; no environment
-  accessor. Each registration's slot is native `user_data`; sink
-  changes inside a callback throw `.configuration`. Logging tests restore
-  stderr/legacy/ERROR.
+  accessor. Only the v5 Ex API (`SzLogging_registerCallbackEx`,
+  `setDefaultCallbackEx`): each registration's slot is native `user_data`,
+  retained once for native and released by native through the release hook,
+  so every call is allowed inside a callback and the SDK keeps no per-thread
+  state. Logging tests restore stderr/legacy/ERROR.
 - **Typed throws everywhere**: `throws(SzError)`. Closures passed to typed APIs
   need an explicit `throws(SzError)` annotation.
 - **Protocol defaults** live in `SzEngine+Defaults.swift` as same-signature

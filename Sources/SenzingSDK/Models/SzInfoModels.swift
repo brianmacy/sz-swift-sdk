@@ -1,7 +1,7 @@
 /// The response of ``SzProduct/getVersion()``.
 public struct SzVersionInfo: Codable, Hashable, Sendable {
     public var productName: String
-    /// The version, for example `4.5.0`.
+    /// The version, for example `5.0.0`.
     public var version: String
     public var buildVersion: String
     public var buildDate: String
