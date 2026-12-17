@@ -256,6 +256,7 @@ extension EngineTests {
         @Test("test_insideCallback refuses sink changes and defers unregistration")
         func test_insideCallback() throws {
             let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let outcomes = Mutex<[String]>([])
             let handle = Mutex<(any SzLogRegistration)?>(nil)
             let directory = fixture.directory.path
