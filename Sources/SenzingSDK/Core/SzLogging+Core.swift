@@ -7,22 +7,22 @@ import Sz
 import CSenzing
 #endif
 
-/// The ``SzLogging`` over the native `libSzLogging` API, mirroring the C#
-/// `SzCoreLogging`.
+/// ``SzLogging``'s static functions over the native `libSzLogging` API.
 ///
-/// There is one instance per process (``getInstance()``), also returned by
-/// ``SzEnvironment/getLogging()``.
-public final class SzCoreLogging: SzLogging {
-    private static let instance = SzCoreLogging()
-
-    private init() {}
-
-    /// Returns the process-wide logging controls (C# `GetInstance`).
-    public static func getInstance() -> SzCoreLogging {
-        instance
-    }
-
-    public func registerCallback(
+/// Native holds every piece of logging state, so there is no instance to
+/// create or keep.
+extension SzLogging {
+    /// Registers a process-wide callback that receives messages from all
+    /// threads at or above `options.minLevel`, lowering the native level if
+    /// needed (`SzLogging_registerCallbackWithFormat`).
+    ///
+    /// The returned ``SzLogRegistration`` unregisters when it is released.
+    /// Register only before the first subsystem is initialized or after the
+    /// environment is destroyed (see ``SzLogging``).
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback;
+    ///   ``SzErrorKind/unrecoverable`` if native refuses the registration.
+    public static func registerCallback(
         _ options: SzLogCallbackOptions,
         _ callback: @escaping SzLogCallback
     ) throws(SzError) -> any SzLogRegistration {
@@ -38,7 +38,23 @@ public final class SzCoreLogging: SzLogging {
         return try SzCoreLogRegistration.adopt(handle, slot: slot)
     }
 
-    public func setDefaultCallback(
+    /// Registers a callback for messages at or above `minLevel` in the
+    /// ``SzLogFormat/bare`` format.
+    ///
+    /// - Throws: As ``registerCallback(_:_:)``.
+    public static func registerCallback(
+        minLevel: SzLogLevel,
+        _ callback: @escaping SzLogCallback
+    ) throws(SzError) -> any SzLogRegistration {
+        try registerCallback(SzLogCallbackOptions(minLevel: minLevel), callback)
+    }
+
+    /// Makes `callback` the default sink in place of stderr, stdout or a file
+    /// (`SzLogging_setDefaultCallback`). A replaced default callback is kept
+    /// for the process lifetime.
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
+    public static func setDefaultCallback(
         _ options: SzLogCallbackOptions,
         _ callback: @escaping SzLogCallback
     ) throws(SzError) {
@@ -53,26 +69,44 @@ public final class SzCoreLogging: SzLogging {
         }
     }
 
-    public func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
+    /// Sends the default sink to stderr, stdout, a file or nowhere
+    /// (`SzLogging_setDefaultOutput`).
+    ///
+    /// Native resets the default format to ``SzLogFormat/legacy`` when the
+    /// output changes, so call ``setDefaultFormat(_:)`` afterwards. A file is
+    /// flushed when the output is replaced and at process exit.
+    ///
+    /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
+    ///   cannot be opened for appending; ``SzErrorKind/configuration`` inside
+    ///   a log callback.
+    public static func setDefaultOutput(_ output: SzLogOutput) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultOutput")
         guard case .file(let file) = output else {
             SzLogging_setDefaultOutput(output.outputType.rawValue, nil)
             return
         }
-        let path = try Self.writableLogFile(file)
+        let path = try writableLogFile(file)
         SzLogging_setDefaultOutput(output.outputType.rawValue, path)
     }
 
-    public func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
+    /// Sets how the default sink formats messages
+    /// (`SzLogging_setDefaultFormatter`).
+    ///
+    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
+    public static func setDefaultFormat(_ format: SzLogFormat) throws(SzError) {
         try LogCallbackDepth.refuseInside("setDefaultFormat")
         SzLogging_setDefaultFormatter(format.rawValue)
     }
 
-    public func setDefaultLogLevel(_ level: SzLogLevel) {
+    /// Sets the native log level (`SzLogging_setLogLevel`), at any time.
+    /// Native keeps it no higher than the lowest registered callback's
+    /// minimum level.
+    public static func setDefaultLogLevel(_ level: SzLogLevel) {
         SzLogging_setLogLevel(level.rawValue)
     }
 
-    public func getEffectiveLogLevel() -> SzLogLevel {
+    /// Returns the level native currently logs at (`SzLogging_getLogLevel`).
+    public static func getEffectiveLogLevel() -> SzLogLevel {
         // Native returns a SzLogLevel value; clamp so the result is total.
         SzLogLevel.allCases[Int(min(max(SzLogging_getLogLevel(), 0), SzLogLevel.off.rawValue))]
     }

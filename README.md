@@ -165,7 +165,7 @@ SQLite repository that way.
 | `SzConfigManager`, `SzConfig` | Register data sources; manage and set the default configuration. |
 | `SzDiagnostic`, `SzProduct` | Repository diagnostics; version and license. |
 | `SzAsyncEngine` | Every engine method as `async`, on a fixed pool of worker threads. |
-| `SzLogging` | Native log callbacks, default output, format and level (`environment.getLogging()`). |
+| `SzLogging` | Native log callbacks, default output, format and level: a static interface, independent of the environment (`SzLogging.registerCallback(...)`). |
 | `SzFlags` | An `OptionSet` of every flag in `szflags.json`; each method defaults to its `...DefaultFlags` (for getting started: production code should pass the flags it needs). |
 | `SzError`, `SzErrorKind` | Typed errors in the C# exception hierarchy, generated from `szerrors.json`. |
 
@@ -211,16 +211,17 @@ try await engine.addRecord(dataSourceCode: "CONTACTS", recordID: contact.id, rec
 let results = try await engine.searchByAttributes(query, as: SzSearchResponse.self)
 ```
 
-**Logging.** `environment.getLogging()` receives the engine's native log
-messages in a callback or redirects its default output. Register before the
-first `getEngine()` and unregister after `destroy()`:
+**Logging.** `SzLogging` receives the engine's native log messages in a
+callback or redirects its default output. It is a static interface over
+process-wide native logging: no environment is needed, and the environment
+uses whatever is configured. Register before the first `getEngine()` and
+unregister after `destroy()`:
 
 ```swift
-let logging = environment.getLogging()
-let registration = try logging.registerCallback(minLevel: .warn) { record in
+let registration = try SzLogging.registerCallback(minLevel: .warn) { record in
     print("[\(record.level)] \(record.message)")
 }
-try logging.setDefaultOutput(.null)
+try SzLogging.setDefaultOutput(.null)
 ```
 
 ## Examples

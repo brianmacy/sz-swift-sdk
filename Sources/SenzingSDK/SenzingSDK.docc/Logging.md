@@ -6,34 +6,34 @@ output.
 ## Overview
 
 ``SzLogging`` wraps the runtime's `libSzLogging` C API. Its names follow the
-Senzing C++ and Rust SDKs in the C# style. Get it from
-``SzEnvironment/getLogging()``: logging is process-wide and does not depend on
-the environment being initialized or alive.
+Senzing C++ and Rust SDKs in the C# style. It is a static interface: logging
+is process-global native state with one implementation, so there is no logging
+object to create, keep alive or destroy, and no environment is needed. The
+environment uses whatever logging is configured.
 
 ```swift
-let environment = try SzCoreEnvironment(instanceName: "my-app", settings: settings)
-let logging = environment.getLogging()
-
 // Before the first getEngine(): register, then silence stderr.
-let registration = try logging.registerCallback(minLevel: .info) { record in
+let registration = try SzLogging.registerCallback(minLevel: .info) { record in
     print("[\(record.level)] \(record.module): \(record.message)")
 }
-try logging.setDefaultOutput(.null)
+try SzLogging.setDefaultOutput(.null)
 
+let environment = try SzCoreEnvironment(instanceName: "my-app", settings: settings)
 let engine = try environment.getEngine()
 // ... use the engine; setDefaultLogLevel(_:) is safe at any time ...
 
 environment.destroy()
-registration.unregister()
-try logging.setDefaultOutput(.stderr)
+registration.unregister()  // after destroy(), not while the engine runs
+try SzLogging.setDefaultOutput(.stderr)
 ```
 
 ### When to change logging
 
-Native applies sinks to its loggers as they are created. Register and
-unregister callbacks, and change the default callback, output or format, only
-before the first subsystem is initialized or after the environment is
-destroyed. ``SzLogging/setDefaultLogLevel(_:)`` and
+Native applies sinks to its loggers as they are created, without
+synchronizing with threads that are logging. Register and unregister callbacks
+(releasing an ``SzLogRegistration`` unregisters it), and change the default
+callback, output or format, only before the first subsystem is initialized or
+after the environment is destroyed. ``SzLogging/setDefaultLogLevel(_:)`` and
 ``SzLogging/getEffectiveLogLevel()`` are safe at any time.
 
 ### Callbacks
@@ -76,7 +76,6 @@ accepts such a registration but delivers no messages to it.
 ### Controls
 
 - ``SzLogging``
-- ``SzCoreLogging``
 - ``SzLogRegistration``
 
 ### Values

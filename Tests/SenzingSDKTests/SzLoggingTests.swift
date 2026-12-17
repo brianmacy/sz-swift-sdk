@@ -31,7 +31,6 @@ final class LogCollector: Sendable {
 /// Tests change logging only while no engine is initialized, as the
 /// ``SzLogging`` usage rule asks.
 final class LoggingFixture {
-    let logging = SzCoreLogging.getInstance()
     let directory: URL
     /// A regular file: any path beneath it cannot be opened.
     private let blocker: URL
@@ -42,14 +41,14 @@ final class LoggingFixture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         blocker = directory.appendingPathComponent("blocker")
         try Data("blocker".utf8).write(to: blocker)
-        try logging.setDefaultOutput(.null)
-        logging.setDefaultLogLevel(.error)
+        try SzLogging.setDefaultOutput(.null)
+        SzLogging.setDefaultLogLevel(.error)
     }
 
     deinit {
-        try? logging.setDefaultOutput(.stderr)
-        try? logging.setDefaultFormat(.legacy)
-        logging.setDefaultLogLevel(.error)
+        try? SzLogging.setDefaultOutput(.stderr)
+        try? SzLogging.setDefaultFormat(.legacy)
+        SzLogging.setDefaultLogLevel(.error)
         try? FileManager.default.removeItem(at: directory)
     }
 
@@ -125,23 +124,46 @@ extension EngineTests {
             #expect(bare.module == "solo" && bare.threadHash.isEmpty)
         }
 
-        @Test("test_getLogging works without and after an initialized environment")
-        func test_getLogging() throws {
+        @Test("test_independentOfEnvironment: no environment needed; the environment uses what is configured")
+        func test_independentOfEnvironment() throws {
             let fixture = try LoggingFixture()
-            let environment = try SzCoreEnvironment()
-            #expect(environment.getLogging() === SzCoreLogging.getInstance())
+            defer { withExtendedLifetime(fixture) {} }
+            let repository = try TestRepository()
+            defer { repository.remove() }
+
+            // Before any environment exists: register and change sinks.
+            let collector = LogCollector()
+            let registration = try SzLogging.registerCallback(minLevel: .trace, collector.add)
+            fixture.emitError("independent-before")
+
+            // The environment logs to the callback configured before it. Only
+            // the level changes during its life (registrations and sinks change
+            // only before initialization or after destroy on Senzing 4.5).
+            let environment = try SzCoreEnvironment(
+                instanceName: "logging-independent", settings: repository.settings, verboseLogging: true)
+            _ = try environment.getEngine()
+            SzLogging.setDefaultLogLevel(.warn)
+            #expect(SzLogging.getEffectiveLogLevel() == .trace, "kept for the callback")
+
+            // After destroy(): the registration outlives the environment.
             environment.destroy()
-            let logging = environment.getLogging()
-            logging.setDefaultLogLevel(.warn)
-            #expect(logging.getEffectiveLogLevel() == .warn)
-            _ = fixture
+            #expect(registration.isRegistered)
+            fixture.emitError("independent-after")
+            registration.unregister()
+            SzLogging.setDefaultLogLevel(.error)
+
+            #expect(collector.matching("independent-before").count == 1)
+            let trace = collector.records.filter { $0.level == .trace && $0.message.contains("Sz_init(") }
+            #expect(trace.first?.message.contains("logging-independent") == true, "\(collector.records.count) records")
+            #expect(collector.matching("independent-after").count == 1)
         }
 
         @Test("test_registerCallback receives native messages in the bare format")
         func test_registerCallback() throws {
             let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let collector = LogCollector()
-            let registration = try fixture.logging.registerCallback(minLevel: .error, collector.add)
+            let registration = try SzLogging.registerCallback(minLevel: .error, collector.add)
             fixture.emitError("register-bare")
             registration.unregister()
 
@@ -161,10 +183,10 @@ extension EngineTests {
             let jsonl = LogCollector()
             let raw = LogCollector()
             let registrations = [
-                try fixture.logging.registerCallback(
+                try SzLogging.registerCallback(
                     SzLogCallbackOptions(minLevel: .error, format: .legacy), legacy.add),
-                try fixture.logging.registerCallback(SzLogCallbackOptions(minLevel: .error, format: .jsonl), jsonl.add),
-                try fixture.logging.registerCallback(SzLogCallbackOptions(minLevel: .error, format: .default), raw.add),
+                try SzLogging.registerCallback(SzLogCallbackOptions(minLevel: .error, format: .jsonl), jsonl.add),
+                try SzLogging.registerCallback(SzLogCallbackOptions(minLevel: .error, format: .default), raw.add),
             ]
             fixture.emitError("formats")
             registrations.forEach { $0.unregister() }
@@ -182,7 +204,7 @@ extension EngineTests {
         func test_minLevel() throws {
             let fixture = try LoggingFixture()
             let collector = LogCollector()
-            let registration = try fixture.logging.registerCallback(minLevel: .critical, collector.add)
+            let registration = try SzLogging.registerCallback(minLevel: .critical, collector.add)
             fixture.emitError("filtered")
             registration.unregister()
             #expect(collector.matching("filtered").isEmpty)
@@ -192,7 +214,7 @@ extension EngineTests {
         func test_unregister() throws {
             let fixture = try LoggingFixture()
             let collector = LogCollector()
-            let registration = try fixture.logging.registerCallback(minLevel: .error, collector.add)
+            let registration = try SzLogging.registerCallback(minLevel: .error, collector.add)
             #expect(registration.isRegistered)
             fixture.emitError("unregister-1")
             registration.unregister()
@@ -204,7 +226,7 @@ extension EngineTests {
 
             let released = LogCollector()
             do {
-                let scoped = try fixture.logging.registerCallback(minLevel: .error, released.add)
+                let scoped = try SzLogging.registerCallback(minLevel: .error, released.add)
                 fixture.emitError("released-1")
                 withExtendedLifetime(scoped) {}
             }
@@ -220,7 +242,7 @@ extension EngineTests {
             do {
                 // Stays registered for the rest of the process; ERROR matches
                 // the native default level, so it lowers nothing.
-                let registration = try fixture.logging.registerCallback(minLevel: .error, collector.add)
+                let registration = try SzLogging.registerCallback(minLevel: .error, collector.add)
                 registration.leak()
                 #expect(registration.isRegistered)
                 registration.unregister()
@@ -233,11 +255,11 @@ extension EngineTests {
         @Test("test_insideCallback refuses sink changes and defers unregistration")
         func test_insideCallback() throws {
             let fixture = try LoggingFixture()
-            let logging = fixture.logging
+            defer { withExtendedLifetime(fixture) {} }
             let outcomes = Mutex<[String]>([])
             let handle = Mutex<(any SzLogRegistration)?>(nil)
             let directory = fixture.directory.path
-            let registration = try logging.registerCallback(minLevel: .error) { record in
+            let registration = try SzLogging.registerCallback(minLevel: .error) { record in
                 guard record.message.contains("inside") else {
                     return
                 }
@@ -249,14 +271,15 @@ extension EngineTests {
                         outcomes.withLock { $0.append("\(name):\(error.kind.rawValue)") }
                     }
                 }
-                attempt("register") { () throws(SzError) in _ = try logging.registerCallback(minLevel: .error) { _ in }
+                attempt("register") { () throws(SzError) in
+                    _ = try SzLogging.registerCallback(minLevel: .error) { _ in }
                 }
                 attempt("defaultCallback") { () throws(SzError) in
-                    try logging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error)) { _ in }
+                    try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error)) { _ in }
                 }
-                attempt("output") { () throws(SzError) in try logging.setDefaultOutput(.file(directory + "/x.log")) }
-                attempt("format") { () throws(SzError) in try logging.setDefaultFormat(.jsonl) }
-                attempt("level") { () throws(SzError) in logging.setDefaultLogLevel(.error) }
+                attempt("output") { () throws(SzError) in try SzLogging.setDefaultOutput(.file(directory + "/x.log")) }
+                attempt("format") { () throws(SzError) in try SzLogging.setDefaultFormat(.jsonl) }
+                attempt("level") { () throws(SzError) in SzLogging.setDefaultLogLevel(.error) }
                 handle.withLock { $0?.unregister() }
             }
             handle.withLock { $0 = registration }
@@ -277,12 +300,12 @@ extension EngineTests {
         func test_setDefaultCallback() throws {
             let fixture = try LoggingFixture()
             let bare = LogCollector()
-            try fixture.logging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error), bare.add)
+            try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error), bare.add)
             fixture.emitError("default-bare")
             let legacy = LogCollector()
-            try fixture.logging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error, format: .legacy), legacy.add)
+            try SzLogging.setDefaultCallback(SzLogCallbackOptions(minLevel: .error, format: .legacy), legacy.add)
             fixture.emitError("default-legacy")
-            try fixture.logging.setDefaultOutput(.null)
+            try SzLogging.setDefaultOutput(.null)
             fixture.emitError("default-replaced")
 
             let bareRecord = try #require(bare.matching("default-bare").first)
@@ -297,22 +320,22 @@ extension EngineTests {
         func test_defaultOutputFile() throws {
             let fixture = try LoggingFixture()
             let path = fixture.directory.appendingPathComponent("missing/nested/sz.log").path
-            try fixture.logging.setDefaultOutput(.file(path))
+            try SzLogging.setDefaultOutput(.file(path))
             #expect(FileManager.default.fileExists(atPath: path), "parent directories are created")
-            try fixture.logging.setDefaultFormat(.jsonl)
+            try SzLogging.setDefaultFormat(.jsonl)
             fixture.emitError("file-jsonl")
-            try fixture.logging.setDefaultOutput(.null)  // flushes and closes
+            try SzLogging.setDefaultOutput(.null)  // flushes and closes
 
             let line = try #require(fixture.readFile(path).split(separator: "\n").first { $0.contains("file-jsonl") })
             let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
             #expect(object?["severity"] as? String == "error", "\(line)")
 
             // Changing the output resets the format to legacy, and truncates.
-            try fixture.logging.setDefaultOutput(.file(path))
+            try SzLogging.setDefaultOutput(.file(path))
             fixture.emitError("file-legacy")
-            try fixture.logging.setDefaultOutput(.stdout)
-            try fixture.logging.setDefaultOutput(.stderr)
-            try fixture.logging.setDefaultOutput(.null)
+            try SzLogging.setDefaultOutput(.stdout)
+            try SzLogging.setDefaultOutput(.stderr)
+            try SzLogging.setDefaultOutput(.null)
             let text = try fixture.readFile(path)
             #expect(!text.contains("file-jsonl"), "\(text)")
             let legacy = try #require(text.split(separator: "\n").first { $0.contains("file-legacy") })
@@ -322,38 +345,40 @@ extension EngineTests {
         @Test("test_defaultOutputFile rejects unusable paths before native")
         func test_defaultOutputFileErrors() throws {
             let fixture = try LoggingFixture()
-            expectSzError(.badInput) { try fixture.logging.setDefaultOutput(.file("")) }
-            expectSzError(.badInput) { try fixture.logging.setDefaultOutput(.file("a\0b.log")) }
+            expectSzError(.badInput) { try SzLogging.setDefaultOutput(.file("")) }
+            expectSzError(.badInput) { try SzLogging.setDefaultOutput(.file("a\0b.log")) }
             let error = expectSzError(.badInput) {
-                try fixture.logging.setDefaultOutput(.file(fixture.unopenablePath("bad")))
+                try SzLogging.setDefaultOutput(.file(fixture.unopenablePath("bad")))
             }
             #expect(error?.message.contains("bad.log") == true)
-            expectSzError(.badInput) { try fixture.logging.setDefaultOutput(.file(fixture.directory.path)) }
+            expectSzError(.badInput) { try SzLogging.setDefaultOutput(.file(fixture.directory.path)) }
         }
 
         @Test("test_effectiveLogLevel follows the default level and registered callbacks")
         func test_effectiveLogLevel() throws {
             let fixture = try LoggingFixture()
-            fixture.logging.setDefaultLogLevel(.warn)
-            #expect(fixture.logging.getEffectiveLogLevel() == .warn)
-            fixture.logging.setDefaultLogLevel(.off)
+            defer { withExtendedLifetime(fixture) {} }
+            SzLogging.setDefaultLogLevel(.warn)
+            #expect(SzLogging.getEffectiveLogLevel() == .warn)
+            SzLogging.setDefaultLogLevel(.off)
             // At most ERROR: test_leak's callback stays registered at ERROR.
-            #expect(fixture.logging.getEffectiveLogLevel() >= .error)
+            #expect(SzLogging.getEffectiveLogLevel() >= .error)
 
-            let registration = try fixture.logging.registerCallback(minLevel: .debug) { _ in }
-            #expect(fixture.logging.getEffectiveLogLevel() == .debug, "lowered to the callback's level")
-            fixture.logging.setDefaultLogLevel(.error)
-            #expect(fixture.logging.getEffectiveLogLevel() == .debug, "kept for the callback")
+            let registration = try SzLogging.registerCallback(minLevel: .debug) { _ in }
+            #expect(SzLogging.getEffectiveLogLevel() == .debug, "lowered to the callback's level")
+            SzLogging.setDefaultLogLevel(.error)
+            #expect(SzLogging.getEffectiveLogLevel() == .debug, "kept for the callback")
             registration.unregister()
-            fixture.logging.setDefaultLogLevel(.error)
-            #expect(fixture.logging.getEffectiveLogLevel() == .error)
+            SzLogging.setDefaultLogLevel(.error)
+            #expect(SzLogging.getEffectiveLogLevel() == .error)
         }
 
         @Test("test_verboseLogging delivers engine trace messages to a callback")
         func test_verboseLogging() throws {
             let fixture = try LoggingFixture()
+            defer { withExtendedLifetime(fixture) {} }
             let collector = LogCollector()
-            let registration = try fixture.logging.registerCallback(minLevel: .trace, collector.add)
+            let registration = try SzLogging.registerCallback(minLevel: .trace, collector.add)
             let environment = try SzCoreEnvironment(instanceName: "logging-verbose", verboseLogging: true)
             // No repository in the settings: initialization fails, after logging.
             expectSzError(.general) { _ = try environment.getEngine() }
