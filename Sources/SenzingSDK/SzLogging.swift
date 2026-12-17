@@ -293,17 +293,25 @@ public protocol SzLogRegistration: AnyObject, Sendable {
 public final class SzLogCapture: Sendable {
     private let registration: any SzLogRegistration
     private let buffer: LogRecordBuffer
+    /// Serializes ``finish()``: the unregister and the take run as one step,
+    /// so a concurrent call cannot take a partial buffer while the first waits
+    /// for an invocation in flight. The callback takes only the buffer's lock,
+    /// never this one, so waiting for it here cannot deadlock.
+    private let finishing = Mutex<Void>(())
 
     init(registration: any SzLogRegistration, buffer: LogRecordBuffer) {
         self.registration = registration
         self.buffer = buffer
     }
 
-    /// Unregisters, then returns everything captured. A second call returns
-    /// an empty array.
+    /// Unregisters, then returns everything captured. Concurrent and later
+    /// calls return an empty array: the first call waits for any invocation in
+    /// flight and returns its records too.
     public func finish() -> [SzLogRecord] {
-        registration.unregister()
-        return buffer.take()
+        finishing.withLock { _ in
+            registration.unregister()
+            return buffer.take()
+        }
     }
 }
 

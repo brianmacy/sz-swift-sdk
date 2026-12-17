@@ -546,6 +546,52 @@ extension EngineTests {
             #expect(capture.finish().isEmpty)
         }
 
+        @Test("test_captureFinish: concurrent calls give every record to one caller")
+        func test_captureFinishRace() throws {
+            let fixture = try LoggingFixture()
+            // A capture whose callback, on thread X, records "before", blocks,
+            // then records "after": a finish that does not wait for X would
+            // split the two.
+            let buffer = LogRecordBuffer()
+            let entered = DispatchSemaphore(value: 0)
+            let proceed = DispatchSemaphore(value: 0)
+            let registration = try SzLogging.registerCallback(SzLogCallbackOptions(minLevel: .error)) { record in
+                guard record.message.contains("finish-race") else { return }
+                buffer.add(SzLogRecord(level: record.level, rawModule: record.rawModule, message: "before"))
+                entered.signal()
+                _ = proceed.wait(timeout: .now() + .seconds(10))
+                buffer.add(SzLogRecord(level: record.level, rawModule: record.rawModule, message: "after"))
+            }
+            let capture = SzLogCapture(registration: registration, buffer: buffer)
+            let results = Mutex<[[String]]>([])
+            let finished = DispatchSemaphore(value: 0)
+            let finisher = {
+                Thread {
+                    let messages = capture.finish().map(\.message)
+                    results.withLock { $0.append(messages) }
+                    finished.signal()
+                }
+            }
+            let path = fixture.unopenablePath("finish-race")
+            let x = Thread { _ = SzLogging_setDefaultOutput(SzLogOutputType.file.rawValue, path) }
+            x.start()
+            #expect(entered.wait(timeout: .now() + .seconds(10)) == .success, "the capture is in flight on X")
+            finisher().start()
+            // The first finish is inside its unregister, waiting for X.
+            while registration.isRegistered { usleep(1000) }
+            finisher().start()
+            // Give the second finish time to return early (as it would without
+            // the lock) before X is released.
+            usleep(300_000)
+            proceed.signal()
+            #expect(finished.wait(timeout: .now() + .seconds(10)) == .success)
+            #expect(finished.wait(timeout: .now() + .seconds(10)) == .success)
+            let split = results.withLock { $0 }
+            #expect(split.count == 2)
+            #expect(split.contains(["before", "after"]), "\(split)")
+            #expect(split.contains([]), "\(split)")
+        }
+
         @Test("test_effectiveLogLevel follows the default level and registered callbacks")
         func test_effectiveLogLevel() throws {
             let fixture = try LoggingFixture()

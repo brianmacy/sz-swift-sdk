@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `SzLogOutput.appendFile(_:)` and `.callback`, and `SzLogOutputType`
     `.callback` / `.fileAppend`; `SzLogRecord.timestampNs`, `timestamp`,
     `threadID` and `session` (the session a message was logged for).
+  - `SzLogCapture.finish()` unregisters and takes the buffer as one step, under
+    the capture's own lock: two concurrent calls could split the records (the
+    second returned a partial buffer while the first waited for an in-flight
+    invocation). Concurrent and later calls now return an empty array.
   - Breaking: `setDefaultLogLevel(_:)` and `getEffectiveLogLevel()` now
     throw (`.unrecoverable` during process exit; native returns a status), and
     `SzLogRegistration` has two new requirements. `setDefaultOutput(_:)` no
