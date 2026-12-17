@@ -137,7 +137,9 @@ extension EngineTests {
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
                 instanceName: "reentrancy", settings: repository.settings, verboseLogging: true)
-            let engine = try environment.getEngine()
+            // Register before the engine initializes (the 4.5 rule); the
+            // callback reaches the engine through `engineRef`.
+            let engineRef = Mutex<(any SzEngine)?>(nil)
             let outcome = Mutex<String?>(nil)
             let destroyed = DispatchSemaphore(value: 0)
             let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
@@ -152,12 +154,15 @@ extension EngineTests {
                 }.start()
                 Thread.sleep(forTimeInterval: 0.2)
                 do {
+                    let engine = try #require(engineRef.withLock { $0 })
                     _ = try engine.countRedoRecords()
                     outcome.withLock { $0 = "reentered" }
                 } catch {
                     outcome.withLock { $0 = "\(error)" }
                 }
             }
+            let engine = try environment.getEngine()
+            engineRef.withLock { $0 = engine }
             _ = try engine.getStats()
             #expect(destroyed.wait(timeout: .now() + 60) == .success, "destroy() finished after the call")
             registration.unregister()
@@ -174,7 +179,6 @@ extension EngineTests {
             defer { repository.remove() }
             let environment = try SzCoreEnvironment(
                 instanceName: "destroy-inside", settings: repository.settings, verboseLogging: true)
-            let engine = try environment.getEngine()
             let seenDuringCall = Mutex<Bool?>(nil)
             let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
                 guard record.message.hasPrefix("Sz_stats("), seenDuringCall.withLock({ $0 == nil }) else {
@@ -183,6 +187,7 @@ extension EngineTests {
                 environment.destroy()  // returns at once: waiting here would deadlock
                 seenDuringCall.withLock { $0 = environment.isDestroyed }
             }
+            let engine = try environment.getEngine()  // after registering: the 4.5 rule
             #expect(try engine.getStats().contains("workload"), "the running call completes")
             registration.unregister()
             #expect(seenDuringCall.withLock { $0 } == false, "not destroyed while the call ran")

@@ -132,6 +132,7 @@ extension EngineTests {
             defer { repository.remove() }
 
             // Before any environment exists: register and change sinks.
+            #expect(SzCoreEnvironment.getActiveInstance() == nil, "no environment is active")
             let collector = LogCollector()
             let registration = try SzLogging.registerCallback(minLevel: .trace, collector.add)
             fixture.emitError("independent-before")
