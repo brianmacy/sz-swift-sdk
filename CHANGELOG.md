@@ -13,6 +13,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Logging is independent of the environment (breaking).** `SzLogging` is
+  now a static interface (a caseless `public enum SzLogging` with `static`
+  functions) instead of a protocol reached through
+  `SzEnvironment.getLogging()`: logging is process-global native state with
+  one implementation (`libSzLogging`), so there is no logging object to
+  create, keep alive or destroy. The environment uses whatever logging is
+  configured. Removed with no shim: `SzEnvironment.getLogging()`, the
+  `SzLogging` protocol, and `SzCoreLogging` with `getInstance()`. Method names
+  are unchanged; `SzLogRegistration` still unregisters when released. The
+  Senzing 4.5 usage rule is unchanged: register, unregister and change sinks
+  only before the first subsystem is initialized or after the environment is
+  destroyed. Migration: `environment.getLogging().setDefaultLogLevel(.debug)`
+  becomes `SzLogging.setDefaultLogLevel(.debug)`, and
+  `logging.registerCallback(...)` becomes `SzLogging.registerCallback(...)`.
 - `SzAsyncEngine.processRedoRecords()` returns an `SzRedoReport` instead of a
   count (breaking). A redo record that fails no longer stops the drain or is
   lost: it is listed in `failed` with its error, for retry.

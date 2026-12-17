@@ -1,8 +1,9 @@
 // example_logging: capture the engine's native log messages with SzLogging.
 //
-// The lifecycle the logging usage rule asks for:
-//   1. getLogging() and register a callback BEFORE the engine is initialized,
-//      so initialization messages are captured;
+// SzLogging is a static interface over process-wide native logging: it needs
+// no environment. The lifecycle the logging usage rule asks for:
+//   1. register a callback BEFORE the engine is initialized, so its
+//      initialization messages are captured;
 //   2. silence the default output (the callback is the only sink);
 //   3. use the engine; setDefaultLogLevel is safe at any time;
 //   4. destroy the environment, THEN unregister and restore the default output.
@@ -34,9 +35,8 @@ func run() throws {
     defer { environment.destroy() }
 
     // (1) + (2): before the first getEngine().
-    let logging = environment.getLogging()
     let stats = Mutex(LogStats())
-    let registration = try logging.registerCallback(minLevel: .trace) { record in
+    let registration = try SzLogging.registerCallback(minLevel: .trace) { record in
         stats.withLock { stats in
             stats.byLevel[record.level, default: 0] += 1
             if stats.firstMessages.count < 3 {
@@ -44,8 +44,8 @@ func run() throws {
             }
         }
     }
-    try logging.setDefaultOutput(.null)
-    print("Effective log level with a TRACE callback: \(logging.getEffectiveLogLevel())")
+    try SzLogging.setDefaultOutput(.null)
+    print("Effective log level with a TRACE callback: \(SzLogging.getEffectiveLogLevel())")
 
     // (3): initialization and engine calls reach the callback.
     let engine = try environment.getEngine()
@@ -54,7 +54,7 @@ func run() throws {
         recordID: "LOG1",
         recordDefinition: #"{"NAME_FULL":"Robert Smith","PHONE_NUMBER":"702-919-1300"}"#
     )
-    logging.setDefaultLogLevel(.warn)
+    SzLogging.setDefaultLogLevel(.warn)
     try engine.addRecord(
         dataSourceCode: "CUSTOMERS",
         recordID: "LOG2",
@@ -64,8 +64,8 @@ func run() throws {
     // (4): nothing else is logging after destroy(), so sinks may change.
     environment.destroy()
     registration.unregister()
-    try logging.setDefaultOutput(.stderr)
-    logging.setDefaultLogLevel(.error)
+    try SzLogging.setDefaultOutput(.stderr)
+    SzLogging.setDefaultLogLevel(.error)
 
     let result = stats.withLock { $0 }
     let total = result.byLevel.values.reduce(0, +)

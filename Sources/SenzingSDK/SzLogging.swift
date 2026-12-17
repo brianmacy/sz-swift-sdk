@@ -220,74 +220,30 @@ public protocol SzLogRegistration: AnyObject, Sendable {
     var isRegistered: Bool { get }
 }
 
-/// The process-wide native logging controls, mirroring the C# `SzLogging`.
+/// Senzing native logging (`libSzLogging`): a static interface.
 ///
-/// Obtain it from ``SzEnvironment/getLogging()``. Logging is process-wide and
-/// independent of any environment's lifetime.
+/// Logging is process-global native state with one implementation,
+/// independent of every ``SzEnvironment``: there is no instance to create,
+/// keep alive or destroy, and no environment is needed. The environment uses
+/// whatever logging is configured.
 ///
-/// Change registrations, the default callback, output or format only before
-/// the first engine subsystem is initialized or after the environment is
-/// destroyed: native applies them to loggers as they are created.
+/// Native applies sinks to its loggers as they are created, without
+/// synchronizing with threads that are logging. Register and unregister
+/// callbacks (including releasing an ``SzLogRegistration``), and change the
+/// default callback, output or format, only before the first subsystem is
+/// initialized or after the environment is destroyed.
 /// ``setDefaultLogLevel(_:)`` and ``getEffectiveLogLevel()`` are safe at any
 /// time.
 ///
 /// Calls that change sinks throw ``SzErrorKind/configuration`` when made from
 /// inside a log callback.
-public protocol SzLogging: AnyObject, Sendable {
-    /// Registers a process-wide callback that receives messages from all
-    /// threads at or above `options.minLevel`, lowering the native level if
-    /// needed (`SzLogging_registerCallbackWithFormat`).
-    ///
-    /// - Throws: ``SzErrorKind/configuration`` inside a log callback;
-    ///   ``SzErrorKind/unrecoverable`` if native refuses the registration.
-    func registerCallback(
-        _ options: SzLogCallbackOptions,
-        _ callback: @escaping SzLogCallback
-    ) throws(SzError) -> any SzLogRegistration
-
-    /// Makes `callback` the default sink in place of stderr, stdout or a file
-    /// (`SzLogging_setDefaultCallback`). A replaced default callback is kept
-    /// for the process lifetime.
-    ///
-    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
-    func setDefaultCallback(
-        _ options: SzLogCallbackOptions,
-        _ callback: @escaping SzLogCallback
-    ) throws(SzError)
-
-    /// Sends the default sink to stderr, stdout, a file or nowhere
-    /// (`SzLogging_setDefaultOutput`).
-    ///
-    /// Native resets the default format to ``SzLogFormat/legacy`` when the
-    /// output changes, so call ``setDefaultFormat(_:)`` afterwards. A file is
-    /// flushed when the output is replaced and at process exit.
-    ///
-    /// - Throws: ``SzErrorKind/badInput`` for an empty file path or one that
-    ///   cannot be opened for appending; ``SzErrorKind/configuration`` inside
-    ///   a log callback.
-    func setDefaultOutput(_ output: SzLogOutput) throws(SzError)
-
-    /// Sets how the default sink formats messages
-    /// (`SzLogging_setDefaultFormatter`).
-    ///
-    /// - Throws: ``SzErrorKind/configuration`` inside a log callback.
-    func setDefaultFormat(_ format: SzLogFormat) throws(SzError)
-
-    /// Sets the native log level (`SzLogging_setLogLevel`). Native keeps it no
-    /// higher than the lowest registered callback's minimum level.
-    func setDefaultLogLevel(_ level: SzLogLevel)
-
-    /// Returns the level native currently logs at (`SzLogging_getLogLevel`).
-    func getEffectiveLogLevel() -> SzLogLevel
-}
-
-extension SzLogging {
-    /// Registers a callback for messages at or above `minLevel` in the
-    /// ``SzLogFormat/bare`` format.
-    public func registerCallback(
-        minLevel: SzLogLevel,
-        _ callback: @escaping SzLogCallback
-    ) throws(SzError) -> any SzLogRegistration {
-        try registerCallback(SzLogCallbackOptions(minLevel: minLevel), callback)
-    }
-}
+///
+/// ```swift
+/// // No environment needed: register before one starts, to also capture its
+/// // initialization messages.
+/// let registration = try SzLogging.registerCallback(minLevel: .info) { record in
+///     print("[\(record.level)] \(record.message)")
+/// }
+/// try SzLogging.setDefaultOutput(.null)
+/// ```
+public enum SzLogging {}
